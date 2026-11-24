@@ -1,4 +1,4 @@
-import { mkdtemp } from "node:fs/promises";
+import { mkdtemp, symlink, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { NoSuchKey, S3Client } from "@aws-sdk/client-s3";
@@ -44,6 +44,30 @@ describe("localStorage", () => {
 		expect(listed[0]?.size).toBe(1);
 		expect(listed[0]?.lastModified).toBeInstanceOf(Date);
 		expect((await store.list()).length).toBe(3);
+	});
+
+	// a dangling symlink is a file that readdir saw and a concurrent delete removed before stat
+	it("lists while files vanish, inside and outside the prefix", async () => {
+		const root = await mkdtemp(join(tmpdir(), "storage-"));
+		const store = localStorage(root);
+		await store.put("orgs/a/x.txt", "1");
+		await store.put("orgs/b/y.txt", "2");
+		await symlink(join(root, "gone"), join(root, "orgs/b/vanished.txt"));
+		await symlink(join(root, "gone"), join(root, "orgs/a/vanished.txt"));
+		expect((await store.list("orgs/a/")).map((o) => o.key)).toEqual(["orgs/a/x.txt"]);
+		expect((await store.list("orgs/")).map((o) => o.key)).toEqual(["orgs/a/x.txt", "orgs/b/y.txt"]);
+		expect((await store.list("orgs/a")).map((o) => o.key)).toEqual(["orgs/a/x.txt"]);
+		expect((await store.list("orgs/a/x")).map((o) => o.key)).toEqual(["orgs/a/x.txt"]);
+		expect(await store.list("orgs/c/")).toEqual([]);
+	});
+
+	it("lists only what is under the root, whatever the prefix", async () => {
+		const parent = await mkdtemp(join(tmpdir(), "storage-"));
+		await writeFile(join(parent, "outside.txt"), "no");
+		const store = localStorage(join(parent, "root"));
+		await store.put("in.txt", "1");
+		expect(await store.list("../")).toEqual([]);
+		expect((await store.list()).map((o) => o.key)).toEqual(["in.txt"]);
 	});
 
 	it("deletes missing objects without error", async () => {
