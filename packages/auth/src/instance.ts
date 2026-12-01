@@ -6,6 +6,7 @@ import { createMiddleware } from "hono/factory";
 import {
 	type AuthEnv,
 	OrgRequiredError,
+	type Principal,
 	type PrincipalResolver,
 	principalMiddleware,
 } from "./principal.ts";
@@ -120,11 +121,19 @@ export function createAuthInstance<O extends BetterAuthOptions>(
 				}
 			: resolve;
 
+	// The principal whose orgId/orgRole this request already read from its member row, so requireOrg
+	// doesn't read it again. Keyed per request and per instance; a replaced principal never matches.
+	const memberChecked = new WeakMap<Context, Principal>();
+
 	/** Sets `c.var.principal` from the session, then from the extra resolvers. */
 	const attachPrincipal = principalMiddleware<AuthEnv>(
 		(
 			[
-				(c) => sessionPrincipal(auth as never, inbound(c)),
+				async (c) => {
+					const principal = await sessionPrincipal(auth as never, inbound(c));
+					if (principal?.orgId) memberChecked.set(c, principal);
+					return principal;
+				},
 				...(extra.resolvers ?? []).map((resolver) => resolver(auth)),
 			] as PrincipalResolver[]
 		).map(inOrg),
@@ -154,7 +163,8 @@ export function createAuthInstance<O extends BetterAuthOptions>(
 				principal.kind === "service" ? [principal.orgId] : (principal.orgs ?? undefined);
 			if (vouched && !vouched.includes(orgId))
 				throw new ForbiddenError("Not a member of this organization", { code: "NOT_ORG_MEMBER" });
-			if (principal.kind !== "service") {
+			const checked = memberChecked.get(c) === principal && principal.orgId === orgId;
+			if (principal.kind !== "service" && !checked) {
 				const { adapter } = await (
 					auth as unknown as { $context: Promise<{ adapter: MemberLookup }> }
 				).$context;
@@ -167,7 +177,9 @@ export function createAuthInstance<O extends BetterAuthOptions>(
 				});
 				if (!member && !vouched)
 					throw new ForbiddenError("Not a member of this organization", { code: "NOT_ORG_MEMBER" });
-				c.set("principal", { ...principal, orgId, orgRole: member?.role ?? null });
+				const acting = { ...principal, orgId, orgRole: member?.role ?? null };
+				if (member) memberChecked.set(c, acting);
+				c.set("principal", acting);
 			}
 			await next();
 		}) as unknown as MiddlewareHandler<Env>;
