@@ -2,7 +2,7 @@ import { createApp, type HttpEnv, handleErrors } from "@tatara/http";
 import { memoryAdapter } from "better-auth/adapters/memory";
 import { admin, bearer, organization } from "better-auth/plugins";
 import { pino } from "pino";
-import { describe, expect, expectTypeOf, it } from "vitest";
+import { afterEach, describe, expect, expectTypeOf, it, vi } from "vitest";
 import {
 	type AuthEnv,
 	createAuthInstance,
@@ -66,6 +66,7 @@ function app() {
 	});
 	app.use(attachPrincipal);
 	app.get("/org", requireOrg(), (c) => c.json(currentPrincipal(c)));
+	app.get("/org-twice", requireOrg(), requireOrg(), (c) => c.json(currentPrincipal(c)));
 	app.get("/org-id", requireOrg(), (c) => c.json({ orgId: currentOrgId(c) }));
 	app.get("/me", requireAuth(), (c) => c.json(currentPrincipal(c)));
 	app.get("/org-cookie", requireOrg({ cookie: "app_org" }), (c) => c.json(currentPrincipal(c)));
@@ -173,6 +174,55 @@ describe("requireOrg", () => {
 		const now = await app().request("/org", { headers: { ...token, "x-org-id": "org-now" } });
 		expect(now.status).toBe(200);
 		expect(await now.json()).toMatchObject({ userId, orgId: "org-now", orgRole: null });
+	});
+});
+
+describe("member reads per org request", () => {
+	afterEach(() => vi.restoreAllMocks());
+
+	async function memberReads() {
+		const { adapter } = await auth.$context;
+		const findOne = vi.spyOn(adapter, "findOne");
+		return () => findOne.mock.calls.filter(([query]) => query.model === "member").length;
+	}
+
+	async function activeMember(role = "member") {
+		const m = await member(role);
+		await auth.api.setActiveOrganization({ headers: m.headers, body: { organizationId: m.orgId } });
+		return m;
+	}
+
+	it("reads the member row once when x-org-id is the session's active org", async () => {
+		const { orgId, userId, headers } = await activeMember("teacher");
+		for (const path of ["/org", "/org-twice"]) {
+			const reads = await memberReads();
+			const res = await app().request(path, { headers: { ...headers, "x-org-id": orgId } });
+			expect(await res.json()).toMatchObject({ userId, orgId, orgRole: "teacher" });
+			expect(reads()).toBe(1);
+			vi.restoreAllMocks();
+		}
+	});
+
+	it("reads it again for an org other than the active one", async () => {
+		const { orgId, headers, userId } = await activeMember();
+		const { orgId: other } = await member();
+		await auth.api.addMember({ body: { userId, organizationId: other, role: "admin" } });
+		const reads = await memberReads();
+		const res = await app().request("/org", { headers: { ...headers, "x-org-id": other } });
+		expect(await res.json()).toMatchObject({ orgId: other, orgRole: "admin" });
+		expect(reads()).toBe(2);
+		expect(orgId).not.toBe(other);
+	});
+
+	it("sees a membership change on the next request", async () => {
+		const { orgId, userId, headers } = await activeMember("teacher");
+		const send = () => app().request("/org", { headers: { ...headers, "x-org-id": orgId } });
+		expect(await (await send()).json()).toMatchObject({ orgRole: "teacher" });
+		const row = db.member?.find((m) => m.userId === userId && m.organizationId === orgId);
+		Object.assign(row as object, { role: "admin" });
+		expect(await (await send()).json()).toMatchObject({ orgRole: "admin" });
+		db.member = db.member?.filter((m) => m !== row) ?? [];
+		expect((await send()).status).toBe(403);
 	});
 });
 
