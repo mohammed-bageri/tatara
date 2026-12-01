@@ -8,8 +8,11 @@ export interface AIFileInput {
 
 export interface AIUsage {
 	promptTokens: number;
+	/** Includes `thoughtTokens`: thinking is billed as output */
 	completionTokens: number;
 	totalTokens: number;
+	/** Thinking tokens, when the provider reports them */
+	thoughtTokens?: number;
 }
 
 /** What the client hands a provider for one call. */
@@ -22,6 +25,8 @@ export interface AIRequest {
 	model?: string;
 	temperature?: number;
 	maxTokens?: number;
+	/** Gemini thinking budget in tokens (0 turns thinking off on 2.5 Flash); others ignore it */
+	thinkingBudget?: number;
 }
 
 export interface AIProviderResult {

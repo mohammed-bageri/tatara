@@ -42,7 +42,10 @@ export interface GenerateOptions<N extends string = string> {
 	/** Applies to the first provider only; a fallback uses its own default model */
 	model?: string;
 	temperature?: number;
+	/** Thinking tokens count against it on Gemini 2.5; set `thinkingBudget` for short outputs */
 	maxTokens?: number;
+	/** Gemini thinking budget in tokens, over the provider's `thinkingBudget`; others ignore it */
+	thinkingBudget?: number;
 }
 
 export interface AIResponse<N extends string = string> {
