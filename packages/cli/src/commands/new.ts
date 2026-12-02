@@ -48,7 +48,7 @@ function normalizeAuthFlags(flags: NewFlags): NewFlags {
 	methods.add("keycloak");
 	return { ...flags, auth: "better-auth", authMethods: [...methods].join(",") };
 }
-const ADDONS = [
+export const ADDONS = [
 	"authz",
 	"entitlements",
 	"jobs",

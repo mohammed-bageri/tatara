@@ -47,6 +47,7 @@
 			"items": {
 				"enum": [
 					"authz",
+					"entitlements",
 					"jobs",
 					"events",
 					"cache",
@@ -57,7 +58,8 @@
 					"storage",
 					"email",
 					"i18n",
-					"ai"
+					"ai",
+					"temporal"
 				]
 			},
 			"uniqueItems": true

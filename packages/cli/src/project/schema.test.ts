@@ -1,6 +1,7 @@
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { expect, it } from "vitest";
+import { ADDONS } from "../commands/new.ts";
 import { renderApp } from "../engine/generate.ts";
 import { cliVersion, PACKAGE_ROOT } from "../paths.ts";
 import { isTataraSchemaUrl, type ProjectConfig, type RegistryKind, schemaUrl } from "./config.ts";
@@ -86,4 +87,9 @@ it("recognises only URLs tatara wrote", () => {
 	).toBe(true);
 	expect(isTataraSchemaUrl("https://example.com/schema.json")).toBe(false);
 	expect(isTataraSchemaUrl(undefined)).toBe(false);
+});
+
+it("allows exactly the addons `tatara new` offers", () => {
+	const addons = schema.properties.addons as { items: { enum: string[] } };
+	expect([...addons.items.enum].sort()).toEqual([...ADDONS].sort());
 });

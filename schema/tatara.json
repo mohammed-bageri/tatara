@@ -58,7 +58,8 @@
 					"storage",
 					"email",
 					"i18n",
-					"ai"
+					"ai",
+					"temporal"
 				]
 			},
 			"uniqueItems": true
