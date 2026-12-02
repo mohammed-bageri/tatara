@@ -4,8 +4,9 @@ import {
 	type JobEnvelope,
 	parsePayload,
 	UnknownTopicError,
+	UnsupportedJobFeatureError,
 } from "./define.ts";
-import type { JobDriver } from "./driver.ts";
+import type { JobDriver, UniqueKey } from "./driver.ts";
 
 export interface EnqueueOptions {
 	/** the org the job acts for (default: none, platform work) */
@@ -16,6 +17,11 @@ export interface EnqueueOptions {
 	delayMs?: number;
 	/** the caller's transaction: with the Postgres driver the job commits (or not) with it */
 	executor?: unknown;
+	/**
+	 * at most one job per topic and `key`: while one waits or runs (and `ttlMs` after it succeeded),
+	 * `enqueue` returns its id instead of storing another. Inline, Postgres and BullMQ; not Kafka.
+	 */
+	unique?: UniqueKey;
 }
 
 const DEFAULT_ATTEMPTS = 3;
@@ -72,8 +78,30 @@ export function createJobs<Topics extends object = Record<string, unknown>>(opti
 				maxAttempts: consumer?.attempts ?? DEFAULT_ATTEMPTS,
 				enqueuedAt: new Date().toISOString(),
 			};
-			await options.driver.send([{ job, delayMs: opts.delayMs ?? 0 }], opts.executor);
+			const outgoing = { job, delayMs: opts.delayMs ?? 0 };
+			if (opts.unique) {
+				const { key, ttlMs = 0 } = opts.unique;
+				if (!key) throw new TypeError("unique.key must not be empty");
+				if (!Number.isFinite(ttlMs) || ttlMs < 0)
+					throw new TypeError("unique.ttlMs must be a number of milliseconds >= 0");
+				if (!options.driver.sendUnique)
+					throw new UnsupportedJobFeatureError(
+						`The ${options.driver.name} driver doesn't support unique keys`,
+					);
+				job.key = key;
+				return options.driver.sendUnique(outgoing, { key, ttlMs }, opts.executor);
+			}
+			await options.driver.send([outgoing], opts.executor);
 			return job.id;
+		},
+		/**
+		 * Removes a job that waits (first run or a retry), or aborts a running one's `ctx.signal` and
+		 * stops it from retrying. True when the job was waiting or running. Inline, Postgres, BullMQ.
+		 */
+		async cancel(jobId: string): Promise<boolean> {
+			if (!options.driver.cancel)
+				throw new UnsupportedJobFeatureError(`The ${options.driver.name} driver can't cancel jobs`);
+			return options.driver.cancel(jobId);
 		},
 	};
 }
