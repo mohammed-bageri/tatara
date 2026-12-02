@@ -18,6 +18,26 @@ Wire format:
 - Before the server closes a socket it sends `"rt:closed" { reason }`: the reason given to
   `disconnectUser` / `disconnectOrg`, or `session_invalid` when the socket's lifetime (±10%) ends.
 
+Presence, replay and access changes:
+
+- `presence: true` on a channel: subscribers get `"rt:presence" { ch, type: "join" | "leave", userId, ts }`
+  for a user's first socket in and last socket out, and `emit("presence", name, ack)` acks
+  `{ ok, channel, members }`. `realtime.presence(channel, { orgId, params })` lists them from any
+  process. With Redis it spans every process; a crashed process's entries expire after
+  `presenceTtlMs` (60 s).
+- `replay: true` on a channel keeps its last events (`replay: { size: 100, ttlMs: 5 min }`).
+  `emit("subscribe", { channel, since: lastId }, ack)` sends what came after `since` before the ack
+  `{ ok, channel, replayed, gap }`; `gap` means `since` fell out of the buffer. `replay.user` /
+  `replay.org` buffer the built-in channels, read with `emit("replay", { channel, since }, ack)`.
+  Clients dedupe on `id`: an event can arrive both live and replayed.
+- `leaveChannel({ orgId, userId } | socket, channel, params)` takes sockets out of one channel from
+  any process; they get `"rt:unsubscribed" { channel }`.
+- `recheck({ kind: "member", userId, orgId? } | { kind: "org", orgId } | { kind: "all" })` re-runs
+  every matching socket's subscription checks on every api process and leaves the denied ones
+  (`"rt:unsubscribed" { channel, code }`). Wire it to authz: `onInvalidate: (e) => realtime.recheck(e)`.
+  `recheckIntervalMs` also rechecks every socket on a timer.
+- `server()` is the attached socket.io server (undefined in processes that only publish).
+
 A channel may declare a `permission` and a `feature`; subscribing checks them with the
 `checkPermission` and `featureAllowed` options (feature, then permission, then `authorize`).
 `attach` rejects reserved (`org`, `user`), malformed or duplicate channel names.

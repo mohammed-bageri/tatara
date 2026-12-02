@@ -8,6 +8,12 @@ import {
 	UnsupportedJobFeatureError,
 } from "./define.ts";
 import type { JobDriver, UniqueKey } from "./driver.ts";
+import { countEnqueued, traceCarrier } from "./telemetry.ts";
+
+const withTrace = () => {
+	const meta = traceCarrier();
+	return meta ? { meta } : {};
+};
 
 export interface EnqueueOptions {
 	/** the org the job acts for (default: none, platform work) */
@@ -49,6 +55,7 @@ export function createJobs<Topics extends object = Record<string, unknown>>(opti
 		if (opts.unique) throw new TypeError("enqueueMany takes no unique key: enqueue each job");
 		if (payloads.length === 0) return [];
 		const enqueuedAt = new Date().toISOString();
+		const meta = traceCarrier();
 		const jobs = payloads.map((data) => ({
 			job: {
 				id: randomUUID(),
@@ -59,10 +66,12 @@ export function createJobs<Topics extends object = Record<string, unknown>>(opti
 				attempt: 1,
 				maxAttempts: consumer?.attempts ?? DEFAULT_ATTEMPTS,
 				enqueuedAt,
+				...(meta ? { meta } : {}),
 			} satisfies JobEnvelope,
 			delayMs: opts.delayMs ?? 0,
 		}));
 		await options.driver.send(jobs, opts.executor);
+		countEnqueued(topic, jobs.length);
 		return jobs.map(({ job }) => job.id);
 	}
 
@@ -96,7 +105,9 @@ export function createJobs<Topics extends object = Record<string, unknown>>(opti
 					maxAttempts: consumer?.attempts ?? DEFAULT_ATTEMPTS,
 					enqueuedAt: new Date().toISOString(),
 					key,
+					...withTrace(),
 				};
+				countEnqueued(topic, 1);
 				return options.driver.sendUnique(
 					{ job, delayMs: opts.delayMs ?? 0 },
 					{ key, ttlMs },

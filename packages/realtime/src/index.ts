@@ -1,4 +1,4 @@
-/** @tatara/realtime: socket.io with ticket auth, user and org rooms, module channels, publish from anywhere. */
+/** @tatara/realtime: socket.io with ticket auth, user and org rooms, module channels, presence, replay, publish from anywhere. */
 export {
 	type ChannelDefinition,
 	type ChannelParams,
@@ -10,20 +10,27 @@ export {
 	ENVELOPE_VERSION,
 	matchChannel,
 	ORG_CHANNEL,
+	type PresenceAck,
+	type PresenceEvent,
 	type RealtimeEnvelope,
 	type SocketIdentity,
 	type SubscribeAck,
+	type UnsubscribedNotice,
 	USER_CHANNEL,
 	userChannel,
 	validateChannels,
 	WIRE_CLOSED_EVENT,
 	WIRE_EVENT,
+	WIRE_PRESENCE_EVENT,
+	WIRE_UNSUBSCRIBED_EVENT,
 } from "./channels.ts";
 export type { RealtimeMeter, RealtimeMetricsSnapshot, RejectReason } from "./metrics.ts";
 export {
 	createRealtime,
+	type LeaveTarget,
 	type Realtime,
 	type RealtimeHealth,
 	type RealtimeOptions,
+	type RecheckScope,
 	type TicketStore,
 } from "./realtime.ts";
