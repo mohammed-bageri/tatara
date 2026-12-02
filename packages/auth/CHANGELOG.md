@@ -1,5 +1,11 @@
 # @tatara/auth
 
+## 0.7.2
+
+### Patch Changes
+
+- 3ebda9e: `requireOrg()` reuses the member row the session principal already read for its active org, so an org-scoped request reads `member` once instead of twice.
+
 ## 0.7.1
 
 ### Patch Changes
