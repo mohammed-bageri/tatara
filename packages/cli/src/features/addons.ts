@@ -342,6 +342,15 @@ export const temporal: Feature = {
 				"# Temporal's native core bridge needs glibc, which Alpine (musl) lacks\nARG NODE_IMAGE=node:24-slim",
 		},
 		{
+			file: "Dockerfile",
+			slot: "docker-deps",
+			order: 10,
+			content: [
+				"# the core bridge ships a native build for every platform (~150 MB); keep this one's",
+				`RUN keep="$(node -p 'process.arch === "arm64" ? "aarch64" : "x86_64"')-unknown-linux-gnu" && find node_modules -type d -path "*/@temporalio/core-bridge/releases/*" -prune ! -name "$keep" -exec rm -rf {} +`,
+			].join("\n"),
+		},
+		{
 			file: "tsdown.config.ts",
 			slot: "entries",
 			content:
