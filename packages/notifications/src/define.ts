@@ -49,6 +49,38 @@ export interface PushContent {
 	link?: string;
 }
 
+/** `urgent` goes out at once: quiet hours and digests never hold it back. */
+export type Urgency = "normal" | "urgent";
+
+/**
+ * How a category's email meets the user's digest: `user` follows their digest setting, `never`
+ * always sends one email each, `when-held` sends at once unless quiet hours hold it, and then
+ * it waits for the digest sent when they end.
+ */
+export type DigestMode = "user" | "never" | "when-held";
+
+/**
+ * A group of notifications users switch on and off per channel, e.g. "billing". Declare one
+ * where its module's notifications can import it; the notifications that name it make it known.
+ */
+export interface NotificationCategory<N extends string = string> {
+	name: N;
+	description: string;
+	/** the channels that are on until the user changes them */
+	channels: readonly Channel[];
+	/** the urgency of its notifications unless one says otherwise (default "normal") */
+	urgency?: Urgency;
+	/** users can't switch its channels off (security notices); quiet hours still apply unless urgent */
+	required?: boolean;
+	digest?: DigestMode;
+}
+
+export function defineNotificationCategory<const N extends string>(
+	category: NotificationCategory<N>,
+): NotificationCategory<N> {
+	return category;
+}
+
 export interface NotificationDefinition<
 	N extends string = string,
 	S extends z.ZodType = z.ZodType,
@@ -59,6 +91,10 @@ export interface NotificationDefinition<
 	schema: S;
 	/** the channels it goes out on unless `notify` names others */
 	channels: readonly Channel[];
+	/** where users set whether they get it; without one, only quiet hours and digests apply */
+	category?: NotificationCategory;
+	/** overrides the category's; a function decides per notification, e.g. from `data.urgent` */
+	urgency?: Urgency | ((data: z.infer<S>) => Urgency);
 	inApp?(data: z.infer<S>, language: string): InAppContent;
 	email?(data: z.infer<S>, language: string): EmailContent;
 	sms?(data: z.infer<S>, language: string): string;

@@ -318,11 +318,18 @@ describe("the app's own rules", () => {
 describe("the consumers", () => {
 	it("keep their literal topics, so an app's typed enqueue stays typed", () => {
 		const { notifier } = setup();
-		const topics: readonly ("notifications.fanout" | "notifications.deliver")[] =
-			notifier.consumers.map((c) => c.topic);
+		const topics: readonly (
+			| "notifications.fanout"
+			| "notifications.deliver"
+			| "notifications.digest"
+		)[] = notifier.consumers.map((c) => c.topic);
 		// @ts-expect-error: a literal topic is not any string
 		const wide: "notifications.fanout" = notifier.consumers[1].topic;
-		expect(topics).toEqual(["notifications.fanout", "notifications.deliver"]);
+		expect(topics).toEqual([
+			"notifications.fanout",
+			"notifications.deliver",
+			"notifications.digest",
+		]);
 		expect(wide).toBe("notifications.deliver");
 	});
 });
