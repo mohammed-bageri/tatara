@@ -101,6 +101,15 @@ describe("setMemberRoles", () => {
 			authz.setMemberRoles("actor", "org1", "candidate", [await systemRoleId("admin")]),
 		).rejects.toThrow(/Candidates cannot hold org roles/);
 	});
+
+	it("refuses assigning a single role to a user the app says cannot hold roles", async () => {
+		refused.add("candidate");
+		const admin = await systemRoleId("admin");
+		await expect(authz.assignRole("actor", "org1", "candidate", admin)).rejects.toThrow(
+			/Candidates cannot hold org roles/,
+		);
+		expect(await authz.store.memberRoles("org1", "candidate")).toEqual([]);
+	});
 });
 
 describe("addRolesToMembers", () => {

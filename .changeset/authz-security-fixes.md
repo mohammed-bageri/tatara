@@ -2,25 +2,6 @@
 "@tatara/authz": minor
 ---
 
-Security and performance improvements for authorization:
+Breaking: assigning roles needs `member:assign-roles` and granting/denying overlays needs `member:grant` (was `member:update`). The built-in `admin` role gets both; app-defined built-in roles that should hand out access must add them.
 
-**Breaking Changes:**
-- Authorization routes now require dedicated permissions instead of generic `member:update`:
-  - `member:assign-roles` - for assigning/revoking roles (POST/DELETE /members/{userId}/roles)
-  - `member:grant` - for granting/denying permission overlays (POST/DELETE /members/{userId}/overlays)
-- Apps using the built-in `admin` role will automatically have these permissions if they import `authzPermissions` from `@tatara/authz`. Existing custom roles will need to be updated to include these new permissions.
-
-**Security Fixes:**
-- Fixed cache race condition where revoking a role between permission check and cache write could cache stale pre-revoke permissions
-- Added transaction wrapping for Drizzle `createRole` and `updateRole` to prevent partial writes
-- Added `refuseUnfitHolder` check to `assignRole` to validate role holders (consistent with `setMemberRoles` and `addOverlay`)
-- Privilege escalation prevention: role assignment and permission grants now require dedicated permissions, not just `member:update`
-
-**Other Changes:**
-- Re-use `OrgRequiredError` from `@tatara/auth` instead of duplicating it (backward compatible via re-export)
-- Added cursor/limit pagination parameters to `/authorization/audit` route
-- Updated README with documentation of all authorization permissions
-
-**Performance Notes:**
-- Cache version checks use 4 parallel gets per check; reducing to a single round trip would require adding batch get (mget) support to `@tatara/cache`
-- `addRolesToMembers` calls store once per user; batching would require adding batch methods to `AuthzStore` interface
+Fixes: a revoke racing a permission read could be cached for the cache TTL; Drizzle `createRole`/`updateRole` now run in a transaction; `assignRole` refuses users the app says cannot hold roles. `/authorization/audit` takes `cursor` and `limit`. `OrgRequiredError` is the one from `@tatara/auth`.
