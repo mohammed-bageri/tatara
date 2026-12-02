@@ -92,6 +92,27 @@ describe("0.25.0 email-delivery codemod", () => {
 		expect(report.notes.join("\n")).toContain(`${NOTIFIER} is customised and was kept`);
 	});
 
+	it("leaves a customised api server alone when jobs works the queue", async () => {
+		const server = "src/apps/api/server.ts";
+		const mine = "// our own server\n";
+		const project = app({ [server]: mine });
+		const report = await run(project);
+		expect(read(project, server)).toBe(mine);
+		expect(read(project, "src/core/email/schedules/process.ts")).toContain("email.process");
+		expect(report.notes.join("\n")).not.toContain(server);
+	});
+
+	it("tells an app without jobs to run the queue in its customised api server", async () => {
+		const server = "src/apps/api/server.ts";
+		const project = app(
+			{ [server]: "// our own server\n" },
+			{ addons: ["email", "notifications"] },
+		);
+		const report = await run(project);
+		expect(report.notes.join("\n")).toContain(`${server} is customised and was kept`);
+		expect(report.notes.join("\n")).toContain("runEmailQueue(emailQueue");
+	});
+
 	it("writes Prisma models for a Prisma app", async () => {
 		const project = app({}, { orm: "prisma", database: "mysql" });
 		await run(project);
