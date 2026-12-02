@@ -31,6 +31,34 @@ export function createJobs<Topics extends object = Record<string, unknown>>(opti
 	consumers?: readonly ConsumerDefinition<string, any>[];
 }) {
 	const byTopic = options.consumers ? buildConsumerMap(options.consumers) : undefined;
+
+	async function enqueueMany<T extends keyof Topics & string>(
+		topic: T,
+		payloads: readonly Topics[T][],
+		opts: EnqueueOptions = {},
+	): Promise<string[]> {
+		const consumer = byTopic?.get(topic);
+		if (byTopic && !consumer) throw new UnknownTopicError(`No consumer for topic "${topic}"`);
+		if (consumer) for (const data of payloads) parsePayload(consumer, data);
+		if (payloads.length === 0) return [];
+		const enqueuedAt = new Date().toISOString();
+		const jobs = payloads.map((data) => ({
+			job: {
+				id: randomUUID(),
+				topic,
+				data,
+				orgId: opts.orgId ?? null,
+				...(opts.requestId ? { requestId: opts.requestId } : {}),
+				attempt: 1,
+				maxAttempts: consumer?.attempts ?? DEFAULT_ATTEMPTS,
+				enqueuedAt,
+			} satisfies JobEnvelope,
+			delayMs: opts.delayMs ?? 0,
+		}));
+		await options.driver.send(jobs, opts.executor);
+		return jobs.map(({ job }) => job.id);
+	}
+
 	return {
 		driver: options.driver,
 		/** Stores a job for the consumer with this topic. Consumers validate it again when it runs. */
@@ -39,21 +67,10 @@ export function createJobs<Topics extends object = Record<string, unknown>>(opti
 			data: Topics[T],
 			opts: EnqueueOptions = {},
 		): Promise<string> {
-			const consumer = byTopic?.get(topic);
-			if (byTopic && !consumer) throw new UnknownTopicError(`No consumer for topic "${topic}"`);
-			if (consumer) parsePayload(consumer, data);
-			const job: JobEnvelope = {
-				id: randomUUID(),
-				topic,
-				data,
-				orgId: opts.orgId ?? null,
-				...(opts.requestId ? { requestId: opts.requestId } : {}),
-				attempt: 1,
-				maxAttempts: consumer?.attempts ?? DEFAULT_ATTEMPTS,
-				enqueuedAt: new Date().toISOString(),
-			};
-			await options.driver.send([{ job, delayMs: opts.delayMs ?? 0 }], opts.executor);
-			return job.id;
+			const [id] = await enqueueMany(topic, [data], opts);
+			return id as string;
 		},
+		/** Stores one job per payload, in one write; ids in order. */
+		enqueueMany,
 	};
 }

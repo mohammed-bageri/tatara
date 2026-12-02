@@ -88,6 +88,7 @@ export function postgresDriver(options: PostgresDriverOptions): JobDriver {
 
 	return {
 		name: "postgres",
+		transactional: true,
 		async send(jobs, executor) {
 			if (jobs.length === 0) return;
 			await ensure();

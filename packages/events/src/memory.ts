@@ -28,6 +28,8 @@ export function memoryEventStore(): MemoryEventStore {
 	const events: StoredEvent[] = [];
 	const deliveries: StoredDelivery[] = [];
 	const locked = new Set<string>();
+	// events inserted as published: their dispatch went out with the transaction that wrote them
+	const publishedOnInsert = new Map<string, Date>();
 	let seq = 0;
 
 	const isDue = (d: StoredDelivery, { now, staleBefore }: DueFilter) =>
@@ -37,7 +39,10 @@ export function memoryEventStore(): MemoryEventStore {
 	const publicDelivery = ({ claimToken: _, ...d }: StoredDelivery): Delivery => ({ ...d });
 	const publicEvent = ({ seq: _, publishedAt: __, ...e }: StoredEvent): EventRecord => ({ ...e });
 	const store = (rows: readonly NewEvent[]) => {
-		for (const row of rows) events.push({ ...row, seq: ++seq, publishedAt: null });
+		for (const row of rows) {
+			events.push({ ...row, seq: ++seq, publishedAt: publishedOnInsert.get(row.id) ?? null });
+			publishedOnInsert.delete(row.id);
+		}
 	};
 
 	return {
@@ -57,6 +62,11 @@ export function memoryEventStore(): MemoryEventStore {
 			if (executor) executor.pending.push(...rows);
 			else store(rows);
 		},
+		async insertPublishedEvents(executor, rows, publishedAt) {
+			for (const row of rows) publishedOnInsert.set(row.id, publishedAt);
+			if (executor) executor.pending.push(...rows);
+			else store(rows);
+		},
 		async relayBatch({ ids, limit, now }, publish) {
 			const batch = events
 				.filter((e) => e.publishedAt === null && !locked.has(e.id) && (!ids || ids.includes(e.id)))
@@ -64,7 +74,14 @@ export function memoryEventStore(): MemoryEventStore {
 				.slice(0, limit);
 			for (const e of batch) locked.add(e.id);
 			try {
-				const done = new Set(await publish(batch.map((e) => ({ id: e.id, orgId: e.orgId }))));
+				// a transaction of its own, for a relay that enqueues in it
+				const tx: MemoryTransaction = { pending: [] };
+				const done = new Set(
+					await publish(
+						batch.map((e) => ({ id: e.id, orgId: e.orgId })),
+						tx,
+					),
+				);
 				for (const e of batch) if (done.has(e.id)) e.publishedAt = now;
 				return batch.filter((e) => done.has(e.id)).length;
 			} finally {
