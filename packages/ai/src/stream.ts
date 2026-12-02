@@ -50,11 +50,12 @@ export function sseResponse<N extends string>(
 				controller.enqueue(event("done", result));
 			} catch (error) {
 				options.onError?.(error);
-				// AIError messages are written for users; anything else stays on the server
+				// classified AIError messages are written for users; AI_ERROR carries the provider's
+				// own text, so it and anything else stay on the server
 				controller.enqueue(
 					event(
 						"error",
-						isAIError(error)
+						isAIError(error) && error.code !== "AI_ERROR"
 							? { code: error.code, message: error.message }
 							: { code: "AI_ERROR", message: "AI generation failed" },
 					),

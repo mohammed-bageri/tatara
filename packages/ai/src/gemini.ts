@@ -110,13 +110,28 @@ function functionResponse(content: string): Record<string, unknown> {
 	}
 }
 
+// providerData can come back from a client: replay only what the model itself produced
+function replayableParts(data: unknown): Part[] | undefined {
+	const parts = (data as Content | undefined)?.parts;
+	if (!Array.isArray(parts)) return undefined;
+	return parts.flatMap((p): Part[] => {
+		const kept: Part = {
+			...(typeof p.text === "string" ? { text: p.text } : {}),
+			...(p.functionCall ? { functionCall: p.functionCall } : {}),
+			...(typeof p.thought === "boolean" ? { thought: p.thought } : {}),
+			...(typeof p.thoughtSignature === "string" ? { thoughtSignature: p.thoughtSignature } : {}),
+		};
+		return Object.keys(kept).length ? [kept] : [];
+	});
+}
+
 function contents(request: AIRequest): GenerateContentParameters["contents"] {
 	if (!request.messages?.length) return request.file ? promptParts(request) : request.prompt;
 	const turns: Content[] = [{ role: "user", parts: promptParts(request) }];
 	for (const m of request.messages) {
 		if (m.role === "user") turns.push({ role: "user", parts: [{ text: m.content }] });
 		else if (m.role === "assistant") {
-			const parts = (m.providerData as Content | undefined)?.parts ?? [
+			const parts = replayableParts(m.providerData) ?? [
 				...(m.content ? [{ text: m.content }] : []),
 				...(m.toolCalls ?? []).map((c) => ({
 					functionCall: {

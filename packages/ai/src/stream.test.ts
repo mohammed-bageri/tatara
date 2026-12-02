@@ -313,6 +313,17 @@ describe("sseResponse", () => {
 		expect(onError).toHaveBeenCalledWith(new Error("internal detail"));
 	});
 
+	it("hides the provider's own text behind AI_ERROR", async () => {
+		const failing = createFakeAI({
+			fallback: {
+				error: new AIError("AI generation failed: upstream 10.0.0.5 said no", "AI_ERROR"),
+			},
+		});
+		expect(await readSSE(sseResponse(failing.ai.stream("x")))).toEqual([
+			{ event: "error", data: { code: "AI_ERROR", message: "AI generation failed" } },
+		]);
+	});
+
 	it("cancels the model call when the client disconnects", async () => {
 		const { ai, provider } = createFakeAI({ fallback: "a b c d" });
 		const response = sseResponse(ai.stream("x"));

@@ -297,6 +297,36 @@ describe("providers: tool requests and replies", () => {
 		expect(res.providerData).toBe(content);
 	});
 
+	it("gemini: replays only text, calls and thoughts from caller-supplied providerData", async () => {
+		const generateContent = vi
+			.fn<GeminiClient["models"]["generateContent"]>()
+			.mockResolvedValue({ text: "ok", candidates: [{ finishReason: "STOP" }] });
+		const client = { models: { generateContent, embedContent: vi.fn() } } satisfies GeminiClient;
+		const ai = createAI({
+			providers: { gemini: { client } },
+			default: "gemini",
+			logger: { warn() {} },
+		});
+		await ai.generateText("q", {
+			messages: [
+				{
+					role: "assistant",
+					content: "",
+					providerData: {
+						role: "model",
+						parts: [
+							{ text: "hi", thoughtSignature: "sig" },
+							{ fileData: { fileUri: "gs://secret/doc.pdf", mimeType: "application/pdf" } },
+							{ inlineData: { data: "AAAA", mimeType: "image/png" } },
+						],
+					},
+				},
+			],
+		});
+		const turns = generateContent.mock.calls[0]?.[0].contents as { parts: unknown[] }[];
+		expect(turns[1]).toEqual({ role: "model", parts: [{ text: "hi", thoughtSignature: "sig" }] });
+	});
+
 	it("gemini: replays providerData (thought signatures) and drops its own call ids", async () => {
 		const content = {
 			role: "model",
