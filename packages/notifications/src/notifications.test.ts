@@ -331,7 +331,51 @@ describe("the inbox", () => {
 	});
 });
 
+/** A fetch that answers only by rejecting when its signal aborts. */
+const hangingFetch = () =>
+	vi.fn(
+		(_url: string, init?: RequestInit) =>
+			new Promise<Response>((_resolve, reject) => {
+				init?.signal?.addEventListener("abort", () => reject(init.signal?.reason));
+			}),
+	);
+
 describe("senders", () => {
+	it("aborts Twilio and Google requests that outlive their timeout", async () => {
+		const { generateKeyPairSync } = await import("node:crypto");
+		const { privateKey } = generateKeyPairSync("rsa", { modulusLength: 2048 });
+		await expect(
+			twilioSms({
+				accountSid: "AC1",
+				authToken: "t",
+				from: "+1",
+				timeout: 20,
+				fetch: hangingFetch() as never,
+			}).send("+2", "hi"),
+		).rejects.toMatchObject({ name: "TimeoutError" });
+		const push = fcmPush({
+			projectId: "p1",
+			clientEmail: "svc@p1.iam.gserviceaccount.com",
+			privateKey: privateKey.export({ type: "pkcs8", format: "pem" }).toString(),
+			timeout: 20,
+			fetch: hangingFetch() as never,
+		});
+		await expect(push.send(["t1"], { title: "Hi" })).rejects.toMatchObject({
+			name: "TimeoutError",
+		});
+	});
+
+	it("gives every sender request a default timeout signal", async () => {
+		const fetch = vi.fn(
+			async (_url: string, _init: RequestInit) => new Response("{}", { status: 201 }),
+		);
+		await twilioSms({ accountSid: "AC1", authToken: "t", from: "+1", fetch: fetch as never }).send(
+			"+2",
+			"hi",
+		);
+		expect(fetch.mock.calls[0]?.[1].signal).toBeInstanceOf(AbortSignal);
+	});
+
 	it("sends SMS through Twilio's API", async () => {
 		const fetch = vi.fn(async () => new Response("{}", { status: 201 }));
 		await twilioSms({
