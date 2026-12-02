@@ -103,3 +103,23 @@ export async function processJob(
 		requestId: ctx.requestId ?? null,
 	});
 }
+
+/**
+ * Consumers by topic. Two for one topic is a bug (one would be silently dropped): an event that
+ * many must handle is one event with many subscribers, not many consumers of one topic.
+ */
+export function buildConsumerMap(
+	consumers: readonly ConsumerDefinition[],
+): Map<string, ConsumerDefinition> {
+	const byTopic = new Map<string, ConsumerDefinition>();
+	for (const consumer of consumers) {
+		const existing = byTopic.get(consumer.topic);
+		if (existing) {
+			throw new Error(
+				`Duplicate consumers for topic "${consumer.topic}": "${existing.description}" and "${consumer.description}"`,
+			);
+		}
+		byTopic.set(consumer.topic, consumer);
+	}
+	return byTopic;
+}

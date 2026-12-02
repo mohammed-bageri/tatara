@@ -1,5 +1,6 @@
 import { randomUUID } from "node:crypto";
 import {
+	buildConsumerMap,
 	type ConsumerDefinition,
 	type JobEnvelope,
 	parsePayload,
@@ -19,27 +20,6 @@ export interface EnqueueOptions {
 }
 
 const DEFAULT_ATTEMPTS = 3;
-
-/**
- * Build a Map from consumers, rejecting duplicates. Two consumers registered for the same topic
- * is a bug: Sana's model is one event to many subscribers on top of jobs, so a duplicate
- * consumer per topic means one is silently dropped.
- */
-function buildConsumerMap(
-	consumers: readonly ConsumerDefinition[],
-): Map<string, ConsumerDefinition> {
-	const byTopic = new Map<string, ConsumerDefinition>();
-	for (const consumer of consumers) {
-		const existing = byTopic.get(consumer.topic);
-		if (existing) {
-			throw new Error(
-				`Duplicate consumers for topic "${consumer.topic}": "${existing.description}" and "${consumer.description}"`,
-			);
-		}
-		byTopic.set(consumer.topic, consumer);
-	}
-	return byTopic;
-}
 
 /**
  * The app's job producer. `Topics` (topic → payload, `TopicsOf<typeof consumers>`) types it; pass

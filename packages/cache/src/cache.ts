@@ -1,9 +1,10 @@
-import { randomUUID } from "node:crypto";
+import { createLock, type Lock, type LockResult } from "@tatara/core";
 import type { CacheStore } from "./store.ts";
 
-export type LockResult<T> = { acquired: true; value: T } | { acquired: false };
+export type { LockResult };
 
-export interface Cache {
+/** `lock` is `@tatara/core`'s `Lock`: anything that takes a lock takes a cache. */
+export interface Cache extends Lock {
 	get<T>(key: string): Promise<T | null>;
 	set<T>(key: string, value: T, options?: { ttlMs?: number }): Promise<void>;
 	/** sets only when absent, e.g. a single-use ticket; true when this call set it */
@@ -22,18 +23,6 @@ export interface Cache {
 	 * `fn()` runs keeps its result out of the cache, and later calls compute afresh.
 	 */
 	wrap<T>(key: string, ttlMs: number, fn: () => Promise<T>): Promise<T>;
-	/**
-	 * runs `fn` only while holding the lock, released after; another holder means not acquired.
-	 * With `renew`, the lock is extended every `ttlMs / 2` while `fn` runs, so work longer than
-	 * `ttlMs` keeps it; a crashed holder's lock still expires after `ttlMs`. `fn`'s signal aborts
-	 * when a renewal finds the lock lost (expired and taken), so the work can stop.
-	 */
-	lock<T>(
-		key: string,
-		ttlMs: number,
-		fn: (signal: AbortSignal) => Promise<T>,
-		options?: { renew?: boolean },
-	): Promise<LockResult<T>>;
 }
 
 export interface CacheOptions {
@@ -78,6 +67,15 @@ export function createCache(store: CacheStore, options: CacheOptions = {}): Cach
 		inflight.delete(full);
 	};
 
+	const locks = createLock(
+		{
+			add: (key, value, ttlMs) => store.add(key, value, ttlMs),
+			delIfEquals: (key, value) => store.delIfEquals(key, value),
+			extendIfEquals: (key, value, ttlMs) => store.extendIfEquals(key, value, ttlMs),
+		},
+		{ prefix: k("lock:"), onError: options.onError },
+	);
+
 	const cache: Cache = {
 		async get(key) {
 			return parse(await store.get(k(key)));
@@ -121,34 +119,8 @@ export function createCache(store: CacheStore, options: CacheOptions = {}): Cach
 			return entry.value as Promise<T>;
 		},
 		async lock(key, ttlMs, fn, lockOptions) {
-			const lockKey = k(`lock:${key}`);
-			const token = randomUUID();
-			if (!(await store.add(lockKey, token, assertTtl(ttlMs)))) return { acquired: false };
-			const lost = new AbortController();
-			const renewal = lockOptions?.renew
-				? setInterval(
-						() => {
-							store.extendIfEquals(lockKey, token, ttlMs).then(
-								(held) => {
-									if (held || lost.signal.aborted) return;
-									// stop renewing someone else's lock, and tell the work it no longer holds it
-									clearInterval(renewal);
-									lost.abort(new Error(`Lost the lock "${key}"`));
-								},
-								(error: unknown) => options.onError?.(error, key),
-							);
-						},
-						Math.max(1, Math.floor(ttlMs / 2)),
-					)
-				: undefined;
-			renewal?.unref?.();
-			try {
-				return { acquired: true, value: await fn(lost.signal) };
-			} finally {
-				if (renewal) clearInterval(renewal);
-				// only our own lock: if it expired and someone else took it, theirs stays
-				await store.delIfEquals(lockKey, token);
-			}
+			assertTtl(ttlMs);
+			return locks.lock(key, ttlMs, fn, lockOptions);
 		},
 	};
 

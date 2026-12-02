@@ -1,6 +1,6 @@
 import { AsyncLocalStorage } from "node:async_hooks";
 import { randomUUID } from "node:crypto";
-import type { CoreLogger } from "@tatara/core";
+import { backoff, type CoreLogger, TimeoutError, withTimeout } from "@tatara/core";
 import { z } from "zod";
 import {
 	defineEvent,
@@ -24,9 +24,9 @@ export const MISSED_BY_DISPATCH = "missed by dispatch; created by the reconcile 
 const EMIT_CHUNK = 1000;
 
 /** A relay publish that did not settle within `publishTimeoutMs`: the broker hangs, not refuses. */
-export class PublishTimeoutError extends Error {
+export class PublishTimeoutError extends TimeoutError {
 	constructor(timeoutMs: number) {
-		super(`Event publish timed out after ${timeoutMs}ms`);
+		super(timeoutMs, `Event publish timed out after ${timeoutMs}ms`);
 		this.name = "PublishTimeoutError";
 	}
 }
@@ -84,7 +84,7 @@ export interface EventsOptions<Executor, Defs extends readonly EventDefinition[]
 	fastPathCooldownMs?: number;
 	/** a delivery is dead after this many attempts (default 8) */
 	maxAttempts?: number;
-	/** delay before the next attempt after `attempts` failures (default min(2^n × 15s, 1h)) */
+	/** delay before the next attempt after `attempts` failures (default min(2^n × 15s, 1h), less up to 20% jitter) */
 	backoffMs?: (attempts: number) => number;
 	/** a `running` claim older than this belongs to a crashed runner and is retried (default 5 min) */
 	staleClaimMs?: number;
@@ -155,7 +155,8 @@ export function createEvents<
 	const publishTimeoutMs = options.publishTimeoutMs ?? 2_500;
 	const fastPathCooldownMs = options.fastPathCooldownMs ?? 30_000;
 	const maxAttempts = options.maxAttempts ?? 8;
-	const backoffMs = options.backoffMs ?? ((n: number) => Math.min(2 ** n * 15_000, 3_600_000));
+	const backoffMs =
+		options.backoffMs ?? ((n: number) => backoff({ baseMs: 30_000, maxMs: 3_600_000 }, n));
 	const staleClaimMs = options.staleClaimMs ?? 5 * 60_000;
 	const reconcileLookbackMs = options.reconcileLookbackMs ?? 30 * 60_000;
 	const reconcileGraceMs = options.reconcileGraceMs ?? 2 * 60_000;
@@ -240,18 +241,6 @@ export function createEvents<
 	let fastPathPausedUntil = 0;
 	const fastPathEnabled = () => now().getTime() >= fastPathPausedUntil;
 
-	async function withTimeout(fn: () => Promise<unknown>, timeoutMs: number): Promise<void> {
-		let timer: NodeJS.Timeout | undefined;
-		const timeout = new Promise<never>((_, reject) => {
-			timer = setTimeout(() => reject(new PublishTimeoutError(timeoutMs)), timeoutMs);
-		});
-		try {
-			await Promise.race([fn(), timeout]);
-		} finally {
-			clearTimeout(timer);
-		}
-	}
-
 	const enqueue = options.jobs?.enqueue.bind(options.jobs) as
 		| ((
 				topic: string,
@@ -267,6 +256,7 @@ export function createEvents<
 		return withTimeout(
 			() => send(EVENTS_TOPIC, { eventId: event.id }, { orgId: event.orgId }),
 			publishTimeoutMs,
+			() => new PublishTimeoutError(publishTimeoutMs),
 		);
 	}
 

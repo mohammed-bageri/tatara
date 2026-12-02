@@ -16,12 +16,14 @@ import {
 	type JobDriver,
 	jobHandler,
 	processJob,
+	redisLock,
 	runSchedule,
 	type ScheduleLock,
 	startWorker,
 	type TopicsOf,
 	triggerSchedule,
 	UnknownTopicError,
+	withLock,
 } from "./index.ts";
 import { kafkaDriver } from "./kafka.ts";
 import { postgresDriver } from "./postgres.ts";
@@ -393,6 +395,61 @@ describe("jobHandler", () => {
 		});
 		expect(outcome.status).toBe("dead");
 		expect(c.seen).toEqual([]);
+	});
+});
+
+describe("jobHandler retries", () => {
+	it("doubles the consumer's backoff per attempt, less up to 20% jitter", async () => {
+		const c = consumers();
+		const handle = jobHandler(c.list, logger);
+		const delays: number[] = [];
+		for (const attempt of [1, 2]) {
+			c.flaky.failuresLeft = 1;
+			const outcome = await handle({
+				id: `flaky-${attempt}`,
+				topic: "notes.flaky",
+				data: { n: 1 },
+				orgId: null,
+				attempt,
+				maxAttempts: 3,
+				enqueuedAt: new Date().toISOString(),
+			});
+			expect(outcome.status).toBe("retry");
+			if (outcome.status === "retry") delays.push(outcome.delayMs);
+		}
+		expect(delays[0]).toBeGreaterThanOrEqual(8);
+		expect(delays[0]).toBeLessThanOrEqual(10);
+		expect(delays[1]).toBeGreaterThanOrEqual(16);
+		expect(delays[1]).toBeLessThanOrEqual(20);
+	});
+});
+
+describe.skipIf(!REDIS_URL)("withLock on Redis", () => {
+	it("lets one holder in, renews past the TTL when asked, and releases after", async () => {
+		const redis = new Redis(REDIS_URL as string);
+		closers.push(() => redis.quit());
+		const key = `t-${randomUUID()}`;
+		let ran = 0;
+		const slow = withLock(
+			redis,
+			key,
+			100,
+			async () => {
+				ran++;
+				await wait(300);
+			},
+			{ renew: true },
+		);
+		await wait(200);
+		expect(await withLock(redis, key, 60_000, async () => void ran++)).toBe(false);
+		expect(await redis.exists(`lock:${key}`)).toBe(1);
+		expect(await slow).toBe(true);
+		expect(await redis.exists(`lock:${key}`)).toBe(0);
+		expect(await redisLock(redis).lock(key, 60_000, async () => "again")).toEqual({
+			acquired: true,
+			value: "again",
+		});
+		expect(ran).toBe(1);
 	});
 });
 

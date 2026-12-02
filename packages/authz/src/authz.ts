@@ -738,7 +738,7 @@ export type Authz<K extends string = string> = ReturnType<typeof createAuthz<K>>
 export function authzOrganizationHooks(
 	authz: Pick<Authz, "removeMemberAccess" | "grantSystemRole">,
 	options: {
-		/** the built-in role whoever creates an org gets (Sana: "admin"); false gives none */
+		/** the built-in role whoever creates an org gets (e.g. "admin"); false gives none */
 		creatorRole?: string | false;
 	} = {},
 ) {

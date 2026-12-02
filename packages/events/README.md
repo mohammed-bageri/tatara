@@ -16,7 +16,7 @@ Part of [tatara](https://github.com/mohammed-bageri/tatara). `tatara new --addon
   the ones that made it before committing. A crash leaves them unpublished, so an event can be
   published twice but is never lost.
 - **One delivery per (event, subscriber).** A failing subscriber is retried alone with backoff
-  (`min(2^n × 15s, 1h)`) and is `dead` after 8 attempts. The others are not re-run.
+  (`min(2^n × 15s, 1h)`, less up to 20% jitter) and is `dead` after 8 attempts. The others are not re-run.
 - **Subscribers must be idempotent per `event.id`.** A redelivery, or a handler that outlives
   its 5-minute claim, can run it again.
 - **No ordering.** Failed publishes and deliveries retry while newer events go ahead.

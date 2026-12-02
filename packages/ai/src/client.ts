@@ -1,3 +1,4 @@
+import { retry } from "@tatara/core";
 import { AIError, classifyError, isExhaustionError, isTransientError } from "./errors.ts";
 import { type GeminiOptions, geminiProvider } from "./gemini.ts";
 import { parseAiJson } from "./json.ts";
@@ -151,14 +152,10 @@ export function createAI<const P extends AIProviders>(config: AIConfig<P>): AI<P
 
 	async function attempt<T>(name: string, provider: AIProvider, fn: () => Promise<T>): Promise<T> {
 		let error: unknown;
-		for (let i = 0; i <= retryDelays.length; i++) {
-			try {
-				return await fn();
-			} catch (e) {
-				error = e;
-				if (i === retryDelays.length || !isTransientError(e)) break;
-				await new Promise((resolve) => setTimeout(resolve, retryDelays[i]));
-			}
+		try {
+			return await retry(fn, { backoff: retryDelays, retryIf: isTransientError });
+		} catch (e) {
+			error = e;
 		}
 		const classified =
 			error instanceof AIError

@@ -1,6 +1,6 @@
 import { randomBytes } from "node:crypto";
 import type { Server as HttpServer } from "node:http";
-import { type CoreLogger, onShutdown } from "@tatara/core";
+import { type CoreLogger, onShutdown, withTimeout } from "@tatara/core";
 import type { Redis } from "ioredis";
 import { Server } from "socket.io";
 import type { z } from "zod";
@@ -179,14 +179,6 @@ export function createRealtime(options: RealtimeOptions) {
 		return created;
 	};
 	const publishTimeoutMs = options.publishTimeoutMs ?? 1000;
-	// Bound a wait; the timer is cleared either way so publishes leave nothing behind.
-	const withTimeout = <T>(promise: Promise<T>, timeoutMs: number): Promise<T> => {
-		let timer: ReturnType<typeof setTimeout> | undefined;
-		const timeout = new Promise<never>((_, reject) => {
-			timer = setTimeout(() => reject(new Error("publish flush timeout")), timeoutMs);
-		});
-		return Promise.race([promise, timeout]).finally(() => clearTimeout(timer));
-	};
 	// never throws: a realtime failure must not fail the work that published
 	const send = async (
 		fn: (emitter: Emitter) => unknown,
@@ -202,7 +194,7 @@ export function createRealtime(options: RealtimeOptions) {
 			return "failed";
 		}
 		try {
-			await withTimeout(t.flush(), publishTimeoutMs);
+			await withTimeout(t.flush(), publishTimeoutMs, () => new Error("publish flush timeout"));
 		} catch (err) {
 			log.warn({ err, ...context }, "realtime publish flush failed");
 			return "failed";
