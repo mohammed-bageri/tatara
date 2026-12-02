@@ -707,148 +707,219 @@ async function runScenario(
 		return res.out;
 	};
 
-	const ok =
-		(await step("new", async () => {
+	const upgradeFromRelease = async (from: string) =>
+		(await step(`new with @tatara/cli@${from}`, async () => {
+			// what a user of that release has: its templates and the packages it pinned, from npm
 			const res = await run(
-				"node",
-				// --framework-tests: tatara's own wiring tests run in every scenario, not in real apps
+				"npx",
 				[
-					join(CLI, "dist/bin.mjs"),
+					"--yes",
+					"--package",
+					`@tatara/cli@${from}`,
+					"--",
+					"tatara",
 					"new",
 					dir,
 					...s.flags,
 					"--yes",
 					"--no-git",
-					"--framework-tests",
 				],
-				{
-					cwd: RUNS,
-					env: {
-						...pathEnv,
-						TATARA_CLI_SPEC: `file:${packed}`,
-						TATARA_PACKAGE_SPECS: librarySpecs,
-					},
-					log: join(logDir, "new.log"),
-				},
+				{ cwd: RUNS, env: pathEnv, log: join(logDir, "new-published.log") },
 			);
 			if (res.code !== 0) throw new Error(res.out.slice(-1500));
-			if (res.out.includes("Formatting reported problems"))
-				throw new Error(`formatting problems:\n${res.out.slice(-1500)}`);
-			const recorded = (
-				JSON.parse(readFileSync(join(dir, "tatara.json"), "utf8")) as {
-					generated?: { files: Record<string, string> };
-				}
-			).generated?.files;
-			if (!recorded) throw new Error("tatara.json has no generated.files");
-			const actual = await hashGeneratedFiles(dir);
-			const paths = [...new Set([...Object.keys(recorded), ...Object.keys(actual)])].sort();
-			const differs = paths.find((p) => recorded[p] !== actual[p]);
-			if (differs) throw new Error(`generated.files does not match ${differs} on disk`);
 			remapPorts(dir, 10_000 + slot * 100, project);
 		})) &&
 		(await step("services", async () => {
-			if (!existsSync(join(dir, "compose.yaml"))) return "none";
 			await sh("docker", ["compose", "up", "--detach", "--wait"], "compose-up");
+		})) &&
+		(await step("install this CLI", async () => {
+			const path = join(dir, "package.json");
+			const pkg = JSON.parse(readFileSync(path, "utf8")) as {
+				devDependencies?: Record<string, string>;
+			};
+			pkg.devDependencies = { ...pkg.devDependencies, "@tatara/cli": `file:${packed}` };
+			writeFileSync(path, `${JSON.stringify(pkg, null, "\t")}\n`);
+			await sh(s.pm, ["install"], "install-cli");
+		})) &&
+		(await step("upgrade", async () => {
+			const out = await sh(tatara, ["upgrade", "--no-verify"], "upgrade");
+			const target = (
+				JSON.parse(readFileSync(join(CLI, "package.json"), "utf8")) as { version: string }
+			).version;
+			const config = JSON.parse(readFileSync(join(dir, "tatara.json"), "utf8")) as {
+				$schema?: string;
+				version: string;
+				generated?: { files: Record<string, string> };
+			};
+			if (config.version !== target)
+				throw new Error(`tatara.json is on ${config.version}, not ${target}:\n${out.slice(-1200)}`);
+			if (config.$schema !== `https://unpkg.com/@tatara/cli@${target}/schema.json`)
+				throw new Error(`$schema not rewritten: ${config.$schema}`);
+			const kept = out.match(/kept (\d+) file/)?.[1] ?? "0";
+			return `${from} → ${target}, kept ${kept}`;
+		})) &&
+		(await step("status", async () => {
+			const report = JSON.parse(await sh(tatara, ["status", "--json"], "status")) as {
+				files: { status: string }[];
+			};
+			return `${report.files.filter((f) => f.status !== "unchanged").length} differ`;
 		})) &&
 		(await step("verify", async () => {
 			await sh(pmRun[0] ?? "pnpm", [...pmRun.slice(1), "verify"], "verify");
-		})) &&
-		(await step("dev --prepare", async () => {
-			await sh(tatara, ["dev", "--prepare"], "prepare");
-		})) &&
-		(await step("smoke", async () => (await smoke(s, dir, logDir)).join(", "))) &&
-		(await step("routes + doctor", async () => {
-			const routes = JSON.parse(await sh(tatara, ["routes", "--json"], "routes")) as unknown[];
-			if (routes.length === 0) throw new Error("no routes listed");
-			const doctor = JSON.parse(await sh(tatara, ["doctor", "--json"], "doctor")) as {
-				name: string;
-				ok: boolean;
-				detail: string;
-			}[];
-			const failed = doctor.filter((c) => !c.ok);
-			if (failed.length) throw new Error(`doctor: ${JSON.stringify(failed)}`);
-			return `${routes.length} routes`;
-		})) &&
-		(await step("contracts", async () => {
-			await sh(tatara, ["contracts"], "contracts");
-			const types = readFileSync(join(dir, "contracts/api.ts"), "utf8");
-			if (!types.includes('"/api/me"') && !types.includes('"/api/greetings"'))
-				throw new Error("contracts/api.ts lacks the app's paths");
-			await sh(tatara, ["contracts", "--check"], "contracts-check");
-			writeFileSync(join(dir, "contracts/api.ts"), "// stale\n");
-			const caught = await sh(tatara, ["contracts", "--check"], "contracts-stale").then(
-				() => false,
-				() => true,
-			);
-			if (!caught) throw new Error("contracts --check passed on a stale file");
-			await sh(tatara, ["contracts"], "contracts");
-		})) &&
-		(await step("without example templates", async () => {
-			// apps delete the examples; an empty convention folder must still compile
-			if (!s.addons.includes("email") && !s.addons.includes("temporal")) return "skipped";
-			if (s.addons.includes("email")) {
-				rmSync(join(dir, "src/modules/example/emails"), { recursive: true, force: true });
-				await sh(pmRun[0] ?? "pnpm", [...pmRun.slice(1), "typecheck"], "typecheck-no-emails");
-			}
-			if (s.addons.includes("temporal")) {
-				for (const p of ["activities", "workflows", "workflow-schedules", "tests/temporal.test.ts"])
-					rmSync(join(dir, "src/modules/example", p), { recursive: true, force: true });
-				await sh(pmRun[0] ?? "pnpm", [...pmRun.slice(1), "typecheck"], "typecheck-no-temporal");
-			}
-		})) &&
-		(await step("tatara add", async () => {
-			// growing an app later: jobs (and the cache it brings) onto one made without them
-			if (s.addons.includes("jobs") || s.database === "none") return "skipped";
-			await sh(tatara, ["add", "jobs"], "add-jobs");
-			const added = JSON.parse(readFileSync(join(dir, "tatara.json"), "utf8")) as {
-				addons: string[];
-			};
-			if (!added.addons.includes("cache"))
-				throw new Error("tatara add jobs didn't bring the cache");
-		})) &&
-		(await step("generators", async () => {
-			const made: string[] = [];
-			for (const g of GENERATORS) {
-				if (g.when && !g.when(s)) continue;
-				await sh(
-					tatara,
-					["make", g.kind, g.name, ...(g.kind === "module" ? [] : ["--module", "billing"])],
-					`make-${g.kind}`,
+		}));
+
+	const ok = s.from
+		? await upgradeFromRelease(s.from)
+		: (await step("new", async () => {
+				const res = await run(
+					"node",
+					// --framework-tests: tatara's own wiring tests run in every scenario, not in real apps
+					[
+						join(CLI, "dist/bin.mjs"),
+						"new",
+						dir,
+						...s.flags,
+						"--yes",
+						"--no-git",
+						"--framework-tests",
+					],
+					{
+						cwd: RUNS,
+						env: {
+							...pathEnv,
+							TATARA_CLI_SPEC: `file:${packed}`,
+							TATARA_PACKAGE_SPECS: librarySpecs,
+						},
+						log: join(logDir, "new.log"),
+					},
 				);
-				made.push(g.kind);
-			}
-			const dry = await sh(
-				tatara,
-				["make", "service", "pricing", "--module", "billing", "--dry-run"],
-				"make-dry",
-			).catch((e: Error) => e.message);
-			if (!dry.includes("Refusing to overwrite"))
-				throw new Error("generator overwrote or did not refuse an existing file");
-			if (s.database !== "none")
-				await sh(tatara, ["db", "generate", "--name", "billing"], "db-generate");
-			return made.join(", ");
-		})) &&
-		(await step("verify after generators", async () => {
-			await sh(pmRun[0] ?? "pnpm", [...pmRun.slice(1), "verify"], "verify-2");
-		})) &&
-		(!s.eject ||
-			(await step(`eject ${s.eject}`, async () => {
-				await sh(tatara, ["eject", s.eject as string, "--with-dependents"], "eject");
-				await sh(s.pm, ["install"], "install-after-eject");
-				// new code from generators must import the ejected copy too
-				await sh(tatara, ["make", "route", "receipts", "--module", "billing"], "make-after-eject");
-				await sh(pmRun[0] ?? "pnpm", [...pmRun.slice(1), "verify"], "verify-3");
-				const leftover = await sh(
-					"grep",
-					["-rln", `"@tatara/${s.eject}"`, "src", "tests"],
-					"grep-ejected",
-				).catch(() => "");
-				if (leftover.trim()) throw new Error(`still importing @tatara/${s.eject}: ${leftover}`);
-				const ejected = (
-					JSON.parse(readFileSync(join(dir, "tatara.json"), "utf8")) as { ejected?: object }
-				).ejected;
-				return Object.keys(ejected ?? {}).join(", ");
-			})));
+				if (res.code !== 0) throw new Error(res.out.slice(-1500));
+				if (res.out.includes("Formatting reported problems"))
+					throw new Error(`formatting problems:\n${res.out.slice(-1500)}`);
+				const recorded = (
+					JSON.parse(readFileSync(join(dir, "tatara.json"), "utf8")) as {
+						generated?: { files: Record<string, string> };
+					}
+				).generated?.files;
+				if (!recorded) throw new Error("tatara.json has no generated.files");
+				const actual = await hashGeneratedFiles(dir);
+				const paths = [...new Set([...Object.keys(recorded), ...Object.keys(actual)])].sort();
+				const differs = paths.find((p) => recorded[p] !== actual[p]);
+				if (differs) throw new Error(`generated.files does not match ${differs} on disk`);
+				remapPorts(dir, 10_000 + slot * 100, project);
+			})) &&
+			(await step("services", async () => {
+				if (!existsSync(join(dir, "compose.yaml"))) return "none";
+				await sh("docker", ["compose", "up", "--detach", "--wait"], "compose-up");
+			})) &&
+			(await step("verify", async () => {
+				await sh(pmRun[0] ?? "pnpm", [...pmRun.slice(1), "verify"], "verify");
+			})) &&
+			(await step("dev --prepare", async () => {
+				await sh(tatara, ["dev", "--prepare"], "prepare");
+			})) &&
+			(await step("smoke", async () => (await smoke(s, dir, logDir)).join(", "))) &&
+			(await step("routes + doctor", async () => {
+				const routes = JSON.parse(await sh(tatara, ["routes", "--json"], "routes")) as unknown[];
+				if (routes.length === 0) throw new Error("no routes listed");
+				const doctor = JSON.parse(await sh(tatara, ["doctor", "--json"], "doctor")) as {
+					name: string;
+					ok: boolean;
+					detail: string;
+				}[];
+				const failed = doctor.filter((c) => !c.ok);
+				if (failed.length) throw new Error(`doctor: ${JSON.stringify(failed)}`);
+				return `${routes.length} routes`;
+			})) &&
+			(await step("contracts", async () => {
+				await sh(tatara, ["contracts"], "contracts");
+				const types = readFileSync(join(dir, "contracts/api.ts"), "utf8");
+				if (!types.includes('"/api/me"') && !types.includes('"/api/greetings"'))
+					throw new Error("contracts/api.ts lacks the app's paths");
+				await sh(tatara, ["contracts", "--check"], "contracts-check");
+				writeFileSync(join(dir, "contracts/api.ts"), "// stale\n");
+				const caught = await sh(tatara, ["contracts", "--check"], "contracts-stale").then(
+					() => false,
+					() => true,
+				);
+				if (!caught) throw new Error("contracts --check passed on a stale file");
+				await sh(tatara, ["contracts"], "contracts");
+			})) &&
+			(await step("without example templates", async () => {
+				// apps delete the examples; an empty convention folder must still compile
+				if (!s.addons.includes("email") && !s.addons.includes("temporal")) return "skipped";
+				if (s.addons.includes("email")) {
+					rmSync(join(dir, "src/modules/example/emails"), { recursive: true, force: true });
+					await sh(pmRun[0] ?? "pnpm", [...pmRun.slice(1), "typecheck"], "typecheck-no-emails");
+				}
+				if (s.addons.includes("temporal")) {
+					for (const p of [
+						"activities",
+						"workflows",
+						"workflow-schedules",
+						"tests/temporal.test.ts",
+					])
+						rmSync(join(dir, "src/modules/example", p), { recursive: true, force: true });
+					await sh(pmRun[0] ?? "pnpm", [...pmRun.slice(1), "typecheck"], "typecheck-no-temporal");
+				}
+			})) &&
+			(await step("tatara add", async () => {
+				// growing an app later: jobs (and the cache it brings) onto one made without them
+				if (s.addons.includes("jobs") || s.database === "none") return "skipped";
+				await sh(tatara, ["add", "jobs"], "add-jobs");
+				const added = JSON.parse(readFileSync(join(dir, "tatara.json"), "utf8")) as {
+					addons: string[];
+				};
+				if (!added.addons.includes("cache"))
+					throw new Error("tatara add jobs didn't bring the cache");
+			})) &&
+			(await step("generators", async () => {
+				const made: string[] = [];
+				for (const g of GENERATORS) {
+					if (g.when && !g.when(s)) continue;
+					await sh(
+						tatara,
+						["make", g.kind, g.name, ...(g.kind === "module" ? [] : ["--module", "billing"])],
+						`make-${g.kind}`,
+					);
+					made.push(g.kind);
+				}
+				const dry = await sh(
+					tatara,
+					["make", "service", "pricing", "--module", "billing", "--dry-run"],
+					"make-dry",
+				).catch((e: Error) => e.message);
+				if (!dry.includes("Refusing to overwrite"))
+					throw new Error("generator overwrote or did not refuse an existing file");
+				if (s.database !== "none")
+					await sh(tatara, ["db", "generate", "--name", "billing"], "db-generate");
+				return made.join(", ");
+			})) &&
+			(await step("verify after generators", async () => {
+				await sh(pmRun[0] ?? "pnpm", [...pmRun.slice(1), "verify"], "verify-2");
+			})) &&
+			(!s.eject ||
+				(await step(`eject ${s.eject}`, async () => {
+					await sh(tatara, ["eject", s.eject as string, "--with-dependents"], "eject");
+					await sh(s.pm, ["install"], "install-after-eject");
+					// new code from generators must import the ejected copy too
+					await sh(
+						tatara,
+						["make", "route", "receipts", "--module", "billing"],
+						"make-after-eject",
+					);
+					await sh(pmRun[0] ?? "pnpm", [...pmRun.slice(1), "verify"], "verify-3");
+					const leftover = await sh(
+						"grep",
+						["-rln", `"@tatara/${s.eject}"`, "src", "tests"],
+						"grep-ejected",
+					).catch(() => "");
+					if (leftover.trim()) throw new Error(`still importing @tatara/${s.eject}: ${leftover}`);
+					const ejected = (
+						JSON.parse(readFileSync(join(dir, "tatara.json"), "utf8")) as { ejected?: object }
+					).ejected;
+					return Object.keys(ejected ?? {}).join(", ");
+				})));
 
 	if (!keep) {
 		await run("docker", ["compose", "down", "--volumes", "--remove-orphans"], { cwd: dir });
