@@ -163,8 +163,8 @@ describe("geminiProvider", () => {
 
 	it("embeds with the configured dimensions", async () => {
 		const client = geminiClient();
-		const vectors = await geminiProvider({ client, embeddingDimensions: 768 }).embed?.(["a"], {});
-		expect(vectors).toEqual([[0.1, 0.2]]);
+		const result = await geminiProvider({ client, embeddingDimensions: 768 }).embed?.(["a"], {});
+		expect(result?.embeddings).toEqual([[0.1, 0.2]]);
 		expect(client.models.embedContent).toHaveBeenCalledWith({
 			model: "gemini-embedding-001",
 			contents: ["a"],

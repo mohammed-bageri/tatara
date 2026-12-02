@@ -25,7 +25,10 @@ export interface OpenAIClient {
 		}>;
 	};
 	embeddings: {
-		create(params: EmbeddingParams): Promise<{ data: { embedding: number[] }[] }>;
+		create(params: EmbeddingParams): Promise<{
+			data: { embedding: number[] }[];
+			usage?: { prompt_tokens: number; total_tokens: number };
+		}>;
 	};
 }
 
@@ -70,6 +73,7 @@ export function openaiProvider(options: OpenAIOptions): AIProvider {
 				new OpenAISdk({
 					apiKey: options.apiKey,
 					...(options.baseURL ? { baseURL: options.baseURL } : {}),
+					maxRetries: 0,
 				}),
 		);
 		return client;
@@ -129,10 +133,17 @@ export function openaiProvider(options: OpenAIOptions): AIProvider {
 			if (request.jsonMode) params.response_format = { type: "json_object" };
 			const completion = await sdk.chat.completions.create(params);
 			const choice = completion.choices[0];
-			if (choice?.finish_reason === "content_filter") {
+			const finishReason = choice?.finish_reason ?? undefined;
+			if (finishReason === "content_filter") {
 				throw new AIError(
 					"AI generation was blocked by content filters. Please revise your input.",
 					"SAFETY_FILTER",
+				);
+			}
+			if (finishReason === "length") {
+				throw new AIError(
+					"AI generation was truncated due to token limit. Increase maxTokens or reduce prompt size.",
+					"MAX_TOKENS",
 				);
 			}
 			const u = completion.usage;
@@ -146,6 +157,7 @@ export function openaiProvider(options: OpenAIOptions): AIProvider {
 							totalTokens: u.total_tokens,
 						}
 					: undefined,
+				finishReason,
 				raw: completion,
 			};
 		},
@@ -156,7 +168,19 @@ export function openaiProvider(options: OpenAIOptions): AIProvider {
 				input: texts,
 				...(size === undefined ? {} : { dimensions: size }),
 			});
-			return res.data.map((d) => d.embedding);
+			const embeddings = res.data.map((d) => {
+				if (!d.embedding || d.embedding.length === 0) {
+					throw new Error("Missing embedding vector from OpenAI");
+				}
+				return d.embedding;
+			});
+			const u = res.usage;
+			return {
+				embeddings,
+				usage: u
+					? { promptTokens: u.prompt_tokens, completionTokens: 0, totalTokens: u.total_tokens }
+					: undefined,
+			};
 		},
 	};
 }

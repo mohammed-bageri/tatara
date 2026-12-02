@@ -131,11 +131,14 @@ import { z } from "zod";
 /** A default for local development; production must set the value explicitly. */
 const localDefault = createLocalDefault(process.env.NODE_ENV === "production");
 
+let serverSchema = z.object({
+${fields}
+});
+// tatara:slot env-refine
+
 /** The only place that reads process.env. Add new variables here and to .env.example. */
 export const env = createEnv({
-	server: {
-${fields}
-	},
+	server: serverSchema,
 	runtimeEnv: process.env,
 	emptyStringAsUndefined: true,
 });

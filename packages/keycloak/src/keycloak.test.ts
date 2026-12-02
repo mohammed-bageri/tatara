@@ -54,6 +54,20 @@ describe("keycloakVerifier", () => {
 	it("derives the realm issuer", () => {
 		expect(verifier.issuer).toBe("http://keycloak.test/realms/app");
 	});
+
+	it("accepts a custom jwksUrl", async () => {
+		const customVerifier = keycloakVerifier({
+			url: "http://keycloak.test/",
+			realm: "app",
+			audience: "app-api",
+			jwksUrl: "http://custom.test/jwks",
+		});
+		const customToken = await useTestKeys(customVerifier);
+		const sub = crypto.randomUUID();
+		const token = await customToken({ sub });
+		const result = await customVerifier.verify(token);
+		expect(result.sub).toBe(sub);
+	});
 });
 
 describe("keycloakTokens + keycloakPrincipal", () => {
@@ -106,7 +120,7 @@ describe("keycloakTokens + keycloakPrincipal", () => {
 	it("treats service-account tokens as services without a user row", async () => {
 		const sub = crypto.randomUUID();
 		const principal = await principalOf(
-			await keycloakToken({ sub, username: "service-account-billing" }),
+			await keycloakToken({ sub, typ: "Bearer", email: undefined, username: undefined }),
 		);
 		expect(principal).toMatchObject({ userId: sub, kind: "service" });
 		expect(db.user).toHaveLength(0);

@@ -40,5 +40,12 @@ export {
 	openaiProvider,
 } from "./openai.ts";
 export { DEFAULT_PRICING, estimateCostUsd, type ModelPrice, type PricingTable } from "./pricing.ts";
-export type { AIFileInput, AIProvider, AIProviderResult, AIRequest, AIUsage } from "./types.ts";
+export type {
+	AIEmbeddingResult,
+	AIFileInput,
+	AIProvider,
+	AIProviderResult,
+	AIRequest,
+	AIUsage,
+} from "./types.ts";
 export { cosineSimilarity } from "./vector.ts";

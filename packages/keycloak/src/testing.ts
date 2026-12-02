@@ -9,6 +9,8 @@ export interface KeycloakTokenOptions {
 	roles?: string[];
 	organization?: string[] | Record<string, unknown>;
 	username?: string;
+	azp?: string;
+	typ?: string;
 	issuer?: string;
 	audience?: string;
 	expiresIn?: string | number;
@@ -25,13 +27,15 @@ export async function useTestKeys(verifier: KeycloakVerifier): Promise<KeycloakT
 	});
 	return async (options = {}) => {
 		const sub = options.sub ?? crypto.randomUUID();
-		return new SignJWT({
-			email: options.email ?? `user-${sub}@example.com`,
-			email_verified: options.emailVerified ?? true,
-			preferred_username: options.username ?? `user-${sub.slice(0, 8)}`,
+		const payload: Record<string, unknown> = {
+			...("email" in options && options.email !== undefined ? { email: options.email, email_verified: options.emailVerified ?? true } : !("email" in options) ? { email: `user-${sub}@example.com`, email_verified: true } : {}),
+			...("username" in options && options.username !== undefined ? { preferred_username: options.username } : !("username" in options) ? { preferred_username: `user-${sub.slice(0, 8)}` } : {}),
 			roles: options.roles ?? ["user"],
 			...(options.organization ? { organization: options.organization } : {}),
-		})
+			...(options.azp ? { azp: options.azp } : {}),
+			...(options.typ ? { typ: options.typ } : {}),
+		};
+		return new SignJWT(payload)
 			.setProtectedHeader({ alg: "RS256", kid: "test" })
 			.setSubject(sub)
 			.setIssuer(options.issuer ?? verifier.issuer)

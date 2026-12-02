@@ -61,21 +61,26 @@ async function ensureUser(
 		return false;
 	}
 	const now = new Date();
-	await adapter.create({
-		model: "user",
-		data: { id: claims.sub, email, emailVerified: verified, name, createdAt: now, updatedAt: now },
-		forceAllowId: true,
-	});
-	await adapter.create({
-		model: "account",
-		data: {
-			userId: claims.sub,
-			accountId: claims.sub,
-			providerId: ACCOUNT_PROVIDER,
-			createdAt: now,
-			updatedAt: now,
-		},
-	});
+	try {
+		await adapter.create({
+			model: "user",
+			data: { id: claims.sub, email, emailVerified: verified, name, createdAt: now, updatedAt: now },
+			forceAllowId: true,
+		});
+		await adapter.create({
+			model: "account",
+			data: {
+				userId: claims.sub,
+				accountId: claims.sub,
+				providerId: ACCOUNT_PROVIDER,
+				createdAt: now,
+				updatedAt: now,
+			},
+		});
+	} catch (error) {
+		// race: another request created the user; that's fine, treat as success
+		logger.debug({ sub: claims.sub, error }, "keycloak user creation raced");
+	}
 	return true;
 }
 
@@ -85,11 +90,15 @@ async function ensureMembership(adapter: Adapter, orgId: string, userId: string)
 		where: [{ field: "id", value: orgId }],
 	});
 	if (!org) {
-		await adapter.create({
-			model: "organization",
-			data: { id: orgId, name: orgId, slug: orgId, createdAt: new Date() },
-			forceAllowId: true,
-		});
+		try {
+			await adapter.create({
+				model: "organization",
+				data: { id: orgId, name: orgId, slug: orgId, createdAt: new Date() },
+				forceAllowId: true,
+			});
+		} catch {
+			// race: another request created the org, ignore
+		}
 	}
 	const member = await adapter.findOne({
 		model: "member",
@@ -99,10 +108,14 @@ async function ensureMembership(adapter: Adapter, orgId: string, userId: string)
 		],
 	});
 	if (!member) {
-		await adapter.create({
-			model: "member",
-			data: { organizationId: orgId, userId, role: "member", createdAt: new Date() },
-		});
+		try {
+			await adapter.create({
+				model: "member",
+				data: { organizationId: orgId, userId, role: "member", createdAt: new Date() },
+			});
+		} catch {
+			// race: another request created the membership, ignore
+		}
 	}
 }
 
@@ -128,7 +141,10 @@ export function keycloakTokens(options: KeycloakTokensOptions) {
 						logger.debug({ err: error }, "rejected keycloak token");
 						return null;
 					}
-					const isService = claims.preferred_username?.startsWith("service-account-") ?? false;
+					// service account: client credentials (azp/client_id present, no email/name) or typ=Bearer
+					const isService =
+						(claims.typ === "Bearer") ||
+						((claims.azp || (claims as { client_id?: string }).client_id) && !claims.email && !claims.name);
 					const orgId = organizationOf(claims);
 					if (!isService) {
 						const key = `${claims.sub}|${orgId ?? ""}|${claims.email ?? ""}`;

@@ -47,7 +47,10 @@ export function s3Storage({
 		ensureBucket: () => ensureBucket(client, bucket),
 		async put(key, body, contentType) {
 			if (createBucket) {
-				bucketReady ??= ensureBucket(client, bucket);
+				bucketReady ??= ensureBucket(client, bucket).catch((error) => {
+					bucketReady = undefined; // don't cache failed attempts
+					throw error;
+				});
 				await bucketReady;
 			}
 			await client.send(
@@ -140,7 +143,12 @@ export async function ensureBucket(client: S3Client, bucket: string): Promise<bo
 	try {
 		await client.send(new HeadBucketCommand({ Bucket: bucket }));
 		return false;
-	} catch {
+	} catch (error) {
+		// 403 means the bucket exists but we don't have permission, don't try to create
+		if (error && typeof error === "object" && "$metadata" in error) {
+			const statusCode = (error.$metadata as { httpStatusCode?: number }).httpStatusCode;
+			if (statusCode === 403) throw error;
+		}
 		await client.send(new CreateBucketCommand({ Bucket: bucket }));
 		return true;
 	}

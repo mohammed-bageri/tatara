@@ -14,8 +14,10 @@ export const DEFAULT_PRICING: Readonly<PricingTable> = Object.freeze({
 	"gpt-4o": { inputPerMillion: 2.5, outputPerMillion: 10 },
 	"gpt-4o-mini": { inputPerMillion: 0.15, outputPerMillion: 0.6 },
 	"text-embedding-3-small": { inputPerMillion: 0.02, outputPerMillion: 0 },
+	"text-embedding-3-large": { inputPerMillion: 0.13, outputPerMillion: 0 },
 	"gemini-2.5-flash": { inputPerMillion: 0.3, outputPerMillion: 2.5 },
 	"gemini-2.5-flash-lite": { inputPerMillion: 0.1, outputPerMillion: 0.4 },
+	"gemini-embedding-001": { inputPerMillion: 0.025, outputPerMillion: 0 },
 });
 
 /** Estimated USD cost, rounded to 6 decimals; `null` for a model with no price (never a fake 0). */

@@ -106,11 +106,11 @@ export function uploadKeys<C extends UploadContextBase>({
 
 /**
  * The public URL of a key in a publicly readable prefix, or null when no base URL is configured
- * (the caller then falls back to a signed URL).
+ * (the caller then falls back to a signed URL). Encodes the key to handle special characters.
  */
 export function publicUrl(baseUrl: string | undefined | null, key: string): string | null {
 	if (!baseUrl) return null;
-	return `${baseUrl.replace(/\/+$/, "")}/${key}`;
+	return `${baseUrl.replace(/\/+$/, "")}/${key.split("/").map(encodeURIComponent).join("/")}`;
 }
 
 const escapeRegExp = (s: string) => s.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");

@@ -25,6 +25,7 @@ export interface RateLimitOptions {
 export function rateLimit(options: RateLimitOptions): MiddlewareHandler {
 	if (!(options.max > 0 && options.windowMs > 0))
 		throw new Error("rateLimit needs a positive max and windowMs");
+	// TODO: Calculate time remaining in current window, not full window; needs counter to return TTL
 	const retryAfter = Math.ceil(options.windowMs / 1000);
 	return createMiddleware(async (c, next) => {
 		const who = await options.key(c);

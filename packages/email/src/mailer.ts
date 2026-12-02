@@ -37,7 +37,7 @@ export interface MailerOptions {
 	/** e.g. smtp://localhost:1025 (Mailpit); for the smtp driver */
 	smtpUrl?: string;
 	/** for the mailgun driver; `apiUrl` is https://api.eu.mailgun.net for EU domains */
-	mailgun?: { apiKey: string; domain: string; apiUrl?: string };
+	mailgun?: { apiKey: string; domain: string; apiUrl?: string; timeout?: number };
 	from: string;
 	logger: CoreLogger;
 	/** for tests: the HTTP client the mailgun driver uses */
@@ -117,6 +117,7 @@ export function createMailer(options: MailerOptions): Mailer {
 			if (options.driver === "mailgun") {
 				const mg = options.mailgun;
 				if (!mg) throw new Error("The mailgun driver needs mailgun: { apiKey, domain }");
+				const timeout = mg.timeout ?? 10000;
 				const res = await (options.fetch ?? fetch)(
 					`${mg.apiUrl ?? "https://api.mailgun.net"}/v3/${encodeURIComponent(mg.domain)}/messages`,
 					{
@@ -125,6 +126,7 @@ export function createMailer(options: MailerOptions): Mailer {
 							authorization: `Basic ${Buffer.from(`api:${mg.apiKey}`).toString("base64")}`,
 						},
 						body: mailgunForm(options.from, message),
+						signal: AbortSignal.timeout(timeout),
 					},
 				);
 				if (!res.ok) throw new Error(`Mailgun answered ${res.status}: ${await res.text()}`);

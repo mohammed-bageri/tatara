@@ -19,7 +19,12 @@ export interface GeminiClient {
 			candidates?: { finishReason?: string | undefined }[] | undefined;
 		}>;
 		embedContent(params: EmbedContentParameters): Promise<{
-			embeddings?: { values?: number[] | undefined }[] | undefined;
+			embeddings?: { values?: number[] }[];
+			usageMetadata?: { totalTokenCount?: number };
+		}>;
+		embedContent(params: EmbedContentParameters): Promise<{
+			embeddings?: { values?: number[] }[];
+			usageMetadata?: { totalTokenCount?: number };
 		}>;
 	};
 }
@@ -92,15 +97,20 @@ export function geminiProvider(options: GeminiOptions): AIProvider {
 				contents: contents(request),
 				...(Object.keys(config).length ? { config } : {}),
 			});
+			const finishReason = response.candidates?.[0]?.finishReason;
 			const blocked =
 				response.promptFeedback?.blockReason ??
-				(SAFETY_FINISH.has(response.candidates?.[0]?.finishReason ?? "")
-					? response.candidates?.[0]?.finishReason
-					: undefined);
+				(SAFETY_FINISH.has(finishReason ?? "") ? finishReason : undefined);
 			if (blocked) {
 				throw new AIError(
 					`AI generation was blocked by safety filters (${blocked}). Please revise your input.`,
 					"SAFETY_FILTER",
+				);
+			}
+			if (finishReason === "MAX_TOKENS") {
+				throw new AIError(
+					"AI generation was truncated due to token limit. Increase maxTokens or reduce prompt size.",
+					"MAX_TOKENS",
 				);
 			}
 			const u = response.usageMetadata;
@@ -119,17 +129,41 @@ export function geminiProvider(options: GeminiOptions): AIProvider {
 							...(thoughtTokens === undefined ? {} : { thoughtTokens }),
 						}
 					: undefined,
+				finishReason,
 				raw: response,
 			};
 		},
 		async embed(texts, { dimensions }) {
 			const size = dimensions ?? options.embeddingDimensions;
-			const res = await (await getClient()).models.embedContent({
-				model: embeddingModel,
-				contents: texts,
-				...(size === undefined ? {} : { config: { outputDimensionality: size } }),
-			});
-			return (res.embeddings ?? []).map((e) => e.values ?? []);
+			const BATCH_SIZE = 100;
+			const batches: string[][] = [];
+			for (let i = 0; i < texts.length; i += BATCH_SIZE) {
+				batches.push(texts.slice(i, i + BATCH_SIZE));
+			}
+			const allEmbeddings: number[][] = [];
+			let totalTokens = 0;
+			for (const batch of batches) {
+				const res = await (await getClient()).models.embedContent({
+					model: embeddingModel,
+					contents: batch,
+					...(size === undefined ? {} : { config: { outputDimensionality: size } }),
+				});
+				const embeddings = (res.embeddings ?? []).map((e) => {
+					if (!e.values || e.values.length === 0) {
+						throw new Error("Missing embedding vector from Gemini");
+					}
+					return e.values;
+				});
+				allEmbeddings.push(...embeddings);
+				totalTokens += res.usageMetadata?.totalTokenCount ?? 0;
+			}
+			return {
+				embeddings: allEmbeddings,
+				usage:
+					totalTokens > 0
+						? { promptTokens: totalTokens, completionTokens: 0, totalTokens }
+						: undefined,
+			};
 		},
 	};
 }

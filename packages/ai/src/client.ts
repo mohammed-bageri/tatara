@@ -46,6 +46,10 @@ export interface GenerateOptions<N extends string = string> {
 	maxTokens?: number;
 	/** Gemini thinking budget in tokens, over the provider's `thinkingBudget`; others ignore it */
 	thinkingBudget?: number;
+	/** Request timeout in milliseconds */
+	timeout?: number;
+	/** AbortSignal for cancellation */
+	signal?: AbortSignal;
 }
 
 export interface AIResponse<N extends string = string> {
@@ -56,6 +60,8 @@ export interface AIResponse<N extends string = string> {
 	usage?: AIUsage;
 	/** From the pricing table; null when the model has no price or no usage was reported */
 	costUsd: number | null;
+	/** Why generation stopped: "stop" (natural end), "length" (token limit), "content_filter", etc */
+	finishReason?: string;
 	raw: unknown;
 }
 
@@ -71,12 +77,18 @@ export interface AISchema<T> {
 export interface EmbedOptions<N extends string = string> {
 	provider?: N;
 	dimensions?: number;
+	/** Request timeout in milliseconds */
+	timeout?: number;
+	/** AbortSignal for cancellation */
+	signal?: AbortSignal;
 }
 
 export interface AIEmbeddings<N extends string = string> {
 	embeddings: number[][];
 	provider: N;
 	model: string | undefined;
+	usage?: AIUsage;
+	costUsd: number | null;
 }
 
 export interface AI<N extends string = string> {
@@ -232,6 +244,8 @@ export function createAI<const P extends AIProviders>(config: AIConfig<P>): AI<P
 		} catch (cause) {
 			throw new AIError("AI response was not the expected JSON", "INVALID_RESPONSE", {
 				provider: response.provider,
+				usage: response.usage,
+				costUsd: response.costUsd ?? undefined,
 				cause,
 			});
 		}
@@ -241,8 +255,9 @@ export function createAI<const P extends AIProviders>(config: AIConfig<P>): AI<P
 	async function embed(texts: string[], options: EmbedOptions<N> = {}): Promise<AIEmbeddings<N>> {
 		const name: string = options.provider ?? config.default;
 		const provider = usable(name);
-		const result = { provider: name as N, model: provider.embeddingModel };
-		if (texts.length === 0) return { ...result, embeddings: [] };
+		const model = provider.embeddingModel;
+		const result = { provider: name as N, model };
+		if (texts.length === 0) return { ...result, embeddings: [], costUsd: null };
 		const embedFn = provider.embed?.bind(provider);
 		if (!embedFn) {
 			throw new AIError(`AI provider "${name}" does not support embeddings`, "AI_ERROR", {
@@ -250,10 +265,14 @@ export function createAI<const P extends AIProviders>(config: AIConfig<P>): AI<P
 			});
 		}
 		const dimensions = options.dimensions;
-		const embeddings = await attempt(name, provider, () =>
+		const { embeddings, usage } = await attempt(name, provider, () =>
 			embedFn(texts, dimensions === undefined ? {} : { dimensions }),
 		);
-		return { ...result, embeddings };
+		const costUsd =
+			usage && model
+				? estimateCostUsd(pricing, model, usage.promptTokens, usage.completionTokens)
+				: null;
+		return { ...result, embeddings, usage, costUsd };
 	}
 
 	return { generateText, generateJson, embed, resetCooldowns: () => cooldownUntil.clear() };

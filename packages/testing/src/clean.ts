@@ -154,6 +154,9 @@ export async function cleanDatabase(
 						const t = list[Number(i)];
 						if (!t) continue;
 						await c.query(`delete from ${t.qualified}`);
+					}
+					// reset sequences for ALL tables, not only those with rows
+					for (const t of list) {
 						for (const seq of t.sequences) await c.query(`alter sequence ${seq} restart`);
 					}
 					await c.query("commit");

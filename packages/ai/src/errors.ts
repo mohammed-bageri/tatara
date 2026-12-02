@@ -5,6 +5,7 @@ export type AIErrorCode =
 	| "SAFETY_FILTER"
 	| "INVALID_API_KEY"
 	| "INVALID_RESPONSE"
+	| "MAX_TOKENS"
 	| "AI_ERROR";
 
 /**
@@ -20,6 +21,7 @@ const KINDS: Record<AIErrorCode, AIErrorKind> = {
 	SAFETY_FILTER: "safety",
 	INVALID_API_KEY: "auth",
 	INVALID_RESPONSE: "other",
+	MAX_TOKENS: "other",
 	AI_ERROR: "other",
 };
 
@@ -30,6 +32,7 @@ const STATUS: Record<AIErrorCode, number> = {
 	SAFETY_FILTER: 422,
 	INVALID_API_KEY: 500,
 	INVALID_RESPONSE: 502,
+	MAX_TOKENS: 400,
 	AI_ERROR: 503,
 };
 
@@ -38,6 +41,10 @@ export interface AIErrorOptions {
 	statusCode?: number;
 	provider?: string;
 	cause?: unknown;
+	/** Usage metadata preserved when generateJson fails */
+	usage?: { promptTokens: number; completionTokens: number; totalTokens: number };
+	/** Cost preserved when generateJson fails */
+	costUsd?: number;
 }
 
 export class AIError extends Error {

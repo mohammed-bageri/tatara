@@ -41,7 +41,10 @@ export function gcsStorage({
 		ensureBucket: ensure,
 		async put(key, body, contentType) {
 			if (createBucket) {
-				bucketReady ??= ensure();
+				bucketReady ??= ensure().catch((error) => {
+					bucketReady = undefined; // don't cache failed attempts
+					throw error;
+				});
 				await bucketReady;
 			}
 			await file(key).save(typeof body === "string" ? body : Buffer.from(body), {

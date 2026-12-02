@@ -523,6 +523,12 @@ export const authKeycloak: Feature = {
 			example: "__APP_NAME__-api",
 			comment: "Tokens must carry this audience",
 		},
+		{
+			key: "KEYCLOAK_JWKS_URL",
+			schema: "z.url().optional()",
+			example: "",
+			comment: "Optional JWKS URL override; when absent, derives from KEYCLOAK_URL/KEYCLOAK_REALM",
+		},
 	],
 	compose: {
 		keycloak: {

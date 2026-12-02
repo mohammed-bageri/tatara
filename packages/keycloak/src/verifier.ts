@@ -28,17 +28,20 @@ export interface KeycloakVerifierOptions {
 	realm: string;
 	/** tokens must carry this audience */
 	audience: string;
+	/** Optional JWKS URL override; when absent, derives from url/realm */
+	jwksUrl?: string;
 }
 
 export function keycloakVerifier(options: KeycloakVerifierOptions): KeycloakVerifier {
 	const issuer = `${options.url.replace(/\/$/, "")}/realms/${options.realm}`;
+	const jwksUrl = options.jwksUrl ?? `${issuer}/protocol/openid-connect/certs`;
 	let keys: JWTVerifyGetKey | undefined;
 	return {
 		issuer,
 		audience: options.audience,
 		async verify(token) {
 			// created on first use, so building the verifier does no work
-			keys ??= createRemoteJWKSet(new URL(`${issuer}/protocol/openid-connect/certs`));
+			keys ??= createRemoteJWKSet(new URL(jwksUrl));
 			const { payload } = await jwtVerify(token, keys, { issuer, audience: options.audience });
 			if (typeof payload.sub !== "string") throw new Error("token has no subject");
 			return payload as KeycloakClaims;

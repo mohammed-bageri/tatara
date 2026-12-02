@@ -10,9 +10,10 @@ function fake(name: string, configured = true) {
 		usage: { promptTokens: 1_000_000, completionTokens: 1_000_000, totalTokens: 2_000_000 },
 		raw: { name },
 	}));
-	const embed = vi.fn(async (texts: string[], _o: { dimensions?: number }) =>
-		texts.map((t) => [t.length, 1]),
-	);
+	const embed = vi.fn(async (texts: string[], _o: { dimensions?: number }) => ({
+		embeddings: texts.map((t) => [t.length, 1]),
+		usage: undefined,
+	}));
 	const provider: AIProvider = {
 		configured,
 		label: name,
@@ -312,7 +313,7 @@ describe("generateJson", () => {
 describe("embed", () => {
 	it("embeds with the default provider and reports the model", async () => {
 		const res = await make().embed(["ab", "c"], { dimensions: 768 });
-		expect(res).toEqual({
+		expect(res).toMatchObject({
 			embeddings: [
 				[2, 1],
 				[1, 1],

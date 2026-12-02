@@ -34,6 +34,7 @@ export interface AIProviderResult {
 	/** The model that answered */
 	model: string;
 	usage?: AIUsage;
+	finishReason?: string;
 	raw: unknown;
 }
 
@@ -41,6 +42,11 @@ export interface AIProviderResult {
  * One AI backend. `geminiProvider` and `openaiProvider` implement it; pass your own (or a fake
  * in tests) under any name in `createAI({ providers })`.
  */
+export interface AIEmbeddingResult {
+	embeddings: number[][];
+	usage?: AIUsage;
+}
+
 export interface AIProvider {
 	/** false when there is no API key: skipped as a fallback, refused as the primary */
 	readonly configured: boolean;
@@ -48,7 +54,7 @@ export interface AIProvider {
 	readonly label?: string;
 	generate(request: AIRequest): Promise<AIProviderResult>;
 	readonly embeddingModel?: string;
-	embed?(texts: string[], options: { dimensions?: number }): Promise<number[][]>;
+	embed?(texts: string[], options: { dimensions?: number }): Promise<AIEmbeddingResult>;
 	/** Maps an SDK error to an AIError; `classifyError` when unset */
 	classifyError?(error: unknown): AIError;
 }

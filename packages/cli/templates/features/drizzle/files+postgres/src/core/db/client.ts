@@ -5,7 +5,12 @@ import { registerReadinessCheck } from "@tatara/core";
 import { onShutdown } from "@tatara/core";
 import * as schema from "#generated/schema";
 
-export const pool = new pg.Pool({ connectionString: env.DATABASE_URL, max: env.DATABASE_POOL_MAX });
+export const pool = new pg.Pool({
+	connectionString: env.DATABASE_URL,
+	max: env.DATABASE_POOL_MAX,
+	// onConnect runs when a new connection is added to the pool; use it for per-connection setup
+	// onConnect: async (client) => { await client.query('SET ...') },
+});
 
 export const db = drizzle({ client: pool, schema, casing: "snake_case" });
 
