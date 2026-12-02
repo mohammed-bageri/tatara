@@ -1,4 +1,3 @@
-import { glob } from "tinyglobby";
 import type { UpgradeContext } from "../context.ts";
 import { importsOf } from "./imports.ts";
 
@@ -25,10 +24,7 @@ async function read(ctx: UpgradeContext, path: string): Promise<string | undefin
 }
 
 export function sourceFiles(ctx: UpgradeContext): Promise<string[]> {
-	return glob(["src/**/*.ts", "tests/**/*.ts"], {
-		cwd: ctx.project.root,
-		ignore: ["src/generated/**"],
-	});
+	return ctx.list(["src/**/*.ts", "tests/**/*.ts"]);
 }
 
 /** Why the group can't move ([] when it can). Changes nothing. */

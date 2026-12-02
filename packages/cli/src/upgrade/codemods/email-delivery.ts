@@ -1,5 +1,6 @@
 import { versionOf } from "../../paths.ts";
 import type { Codemod } from "../codemods.ts";
+import { regenerateNotifier } from "./notification-routes.ts";
 
 /** Files this release adds; written when the app has none at that path. */
 const ADDED = [
@@ -13,13 +14,16 @@ const ADDED = [
 	"prisma/models/email.prisma",
 ];
 
+const SERVER = "src/apps/api/server.ts";
+const NOTIFIER = "src/modules/notifications/services/notifier.ts";
+
 /** Generated files that change; regenerated only when the app never changed them. */
 const CHANGED: Record<string, string> = {
 	"src/core/email/send.ts":
 		"sendEmail and sendTemplate queue through emailQueue from #core/email/queue (see a new app's send.ts), and it exports sendNotificationEmail",
-	"src/modules/notifications/services/notifier.ts":
+	[NOTIFIER]:
 		'the email sender is `email: { send: sendNotificationEmail }` (import it from "#core/email/send"), so notification emails are queued with their idempotency key, org, language and an unsubscribe link',
-	"src/apps/api/server.ts":
+	[SERVER]:
 		'without the jobs add-on, the api process works the queue: `const emailRunner = runEmailQueue(emailQueue, { logger })` and `onShutdown("email-queue", () => emailRunner.stop(), { phase: "drain" })`',
 	"src/core/config/env.ts":
 		"add EMAIL_UNSUBSCRIBE_SECRET and MAILGUN_WEBHOOK_SIGNING_KEY as a new app has them",
@@ -49,11 +53,17 @@ export const emailDelivery: Codemod = {
 			} else if (text !== next && !(await ctx.baseline.isUnchanged(path, text)))
 				manual.push(`${path} is the app's own and was kept: compare it with a new app's`);
 		}
+		// with jobs the email.process schedule works the queue; server.ts gains nothing
+		const serverRunsQueue =
+			config.database !== "none" && !(config.addons as string[]).includes("jobs");
 		for (const [path, what] of Object.entries(CHANGED)) {
+			if (path === SERVER && !serverRunsQueue) continue;
 			const text = await ctx.read(path).catch(() => undefined);
 			if (text === undefined || text === (await ctx.renderCurrent(path))) continue;
-			if (await ctx.baseline.isUnchanged(path, text)) await ctx.regenerate(path);
-			else manual.push(`${path} is customised and was kept: ${what}`);
+			if (!(await ctx.baseline.isUnchanged(path, text)))
+				manual.push(`${path} is customised and was kept: ${what}`);
+			else if (path === NOTIFIER) await regenerateNotifier(ctx);
+			else await ctx.regenerate(path);
 		}
 		if (tables) {
 			manual.push(

@@ -83,6 +83,23 @@ describe("0.25.0 email-delivery codemod", () => {
 		expect(notes).not.toContain("customised");
 	});
 
+	it("regenerates the notifier without preferences when the app has none", async () => {
+		const project = app();
+		const report = await run(project);
+		const notifier = read(project, NOTIFIER);
+		expect(notifier).toContain("email: { send: sendNotificationEmail }");
+		expect(notifier).not.toContain("notificationPreferences");
+		expect(notifier).not.toContain("services/preferences");
+		expect(report.notes.join("\n")).toContain("regenerated without notification preferences");
+	});
+
+	it("wires preferences into the notifier when the app has them", async () => {
+		const prefs = "src/modules/notifications/services/preferences.ts";
+		const project = app({ [prefs]: "export const notificationPreferences = {};\n" });
+		await run(project);
+		expect(read(project, NOTIFIER)).toContain("preferences: notificationPreferences");
+	});
+
 	it("keeps a customised notifier and says what to change", async () => {
 		const mine = "// our own senders\n";
 		const project = app({ [NOTIFIER]: mine });
@@ -90,6 +107,27 @@ describe("0.25.0 email-delivery codemod", () => {
 		expect(read(project, NOTIFIER)).toBe(mine);
 		expect(read(project, SEND)).toContain("sendNotificationEmail");
 		expect(report.notes.join("\n")).toContain(`${NOTIFIER} is customised and was kept`);
+	});
+
+	it("leaves a customised api server alone when jobs works the queue", async () => {
+		const server = "src/apps/api/server.ts";
+		const mine = "// our own server\n";
+		const project = app({ [server]: mine });
+		const report = await run(project);
+		expect(read(project, server)).toBe(mine);
+		expect(read(project, "src/core/email/schedules/process.ts")).toContain("email.process");
+		expect(report.notes.join("\n")).not.toContain(server);
+	});
+
+	it("tells an app without jobs to run the queue in its customised api server", async () => {
+		const server = "src/apps/api/server.ts";
+		const project = app(
+			{ [server]: "// our own server\n" },
+			{ addons: ["email", "notifications"] },
+		);
+		const report = await run(project);
+		expect(report.notes.join("\n")).toContain(`${server} is customised and was kept`);
+		expect(report.notes.join("\n")).toContain("runEmailQueue(emailQueue");
 	});
 
 	it("writes Prisma models for a Prisma app", async () => {

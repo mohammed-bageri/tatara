@@ -663,4 +663,21 @@ describe("printUpgrade", () => {
 		printUpgrade(report(), "0.1.3", "0.1.5", { diff: true, log: (l) => lines.push(l) });
 		expect(lines.join("\n")).toContain("+export const edited = true;");
 	});
+
+	it("says a file moved when its content went to its new path", () => {
+		const lines: string[] = [];
+		printUpgrade(
+			{
+				...report(),
+				written: ["src/modules/authz/services/authz.ts"],
+				removed: ["src/core/authz/index.ts", "src/core/http/errors.ts"],
+			},
+			"0.19.0",
+			"0.20.0",
+			{ log: (l) => lines.push(l) },
+		);
+		const out = lines.join("\n");
+		expect(out).toContain("moved src/core/authz/index.ts to src/modules/authz/services/authz.ts");
+		expect(out).toContain("removed src/core/http/errors.ts (now provided by a package)");
+	});
 });

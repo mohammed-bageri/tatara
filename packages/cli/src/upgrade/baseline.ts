@@ -4,10 +4,13 @@ import { cp, mkdtemp, readFile, writeFile } from "node:fs/promises";
 import { homedir, tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { x } from "tinyexec";
+import { renderApp } from "../engine/generate.ts";
+import { OptionsError, validateOptions } from "../engine/resolve.ts";
 import { cliVersion } from "../paths.ts";
 import { biomeEntry, runBiome } from "../project/biome.ts";
 import type { Project, ProjectConfig } from "../project/config.ts";
 import { hashContent, hashGeneratedFiles } from "../project/hashes.ts";
+import { currentPath } from "./moves.ts";
 
 export type FileHashes = Record<string, string>;
 
@@ -22,6 +25,8 @@ export interface BaselineDeps {
 	releasedVersions: () => Promise<string[]>;
 	releaseBaseline: (version: string, config: ProjectConfig) => Promise<FileHashes>;
 	cliVersion: string;
+	/** Paths this CLI generates differently for `a` and `b` (default: renders both). */
+	differingPaths: (a: ProjectConfig, b: ProjectConfig) => Promise<Set<string>>;
 }
 
 const defaultCacheDir = () =>
@@ -204,6 +209,45 @@ export async function releaseBaseline(
 	return hashes;
 }
 
+/**
+ * The nearest options `tatara new` accepts, for a tatara.json no release can generate (written by
+ * hand, e.g. better-auth with only "orgs"); undefined when the options are valid or no fix is known.
+ */
+export function renderableOptions(
+	config: ProjectConfig,
+): { config: ProjectConfig; invalid: string; change: string } | undefined {
+	const problem = (options: ProjectConfig) => {
+		try {
+			validateOptions(options);
+			return undefined;
+		} catch (error) {
+			if (error instanceof OptionsError) return error.message;
+			throw error;
+		}
+	};
+	const invalid = problem(config);
+	if (!invalid) return undefined;
+	let next: ProjectConfig | undefined;
+	let change = "";
+	if (config.auth === "better-auth" && config.authMethods.every((m) => m === "orgs")) {
+		next = { ...config, authMethods: ["password", ...config.authMethods] };
+		change = 'auth method "password" added';
+	} else if (config.auth !== "better-auth" && config.authMethods.length > 0) {
+		next = { ...config, authMethods: [] };
+		change = "auth methods dropped";
+	}
+	if (!next || problem(next)) return undefined;
+	return { config: next, invalid, change };
+}
+
+async function differingPaths(a: ProjectConfig, b: ProjectConfig): Promise<Set<string>> {
+	const [left, right] = await Promise.all([renderApp(a), renderApp(b)]);
+	const out = new Set<string>();
+	for (const path of new Set([...left.keys(), ...right.keys()]))
+		if (left.get(path) !== right.get(path)) out.add(path);
+	return out;
+}
+
 /** Releases rendered at once when the first candidates don't match. */
 const CONCURRENCY = 4;
 
@@ -222,8 +266,15 @@ export function createBaseline(project: Project, deps?: Partial<BaselineDeps>): 
 		releaseBaseline: (version, config) =>
 			releaseBaseline(version, config, { formatWith: project.root }),
 		cliVersion: cliVersion(),
+		differingPaths,
 		...deps,
 	};
+	// releases render the nearest valid options; files those change can't be compared
+	const substitute = renderableOptions(project.config);
+	const renderConfig = substitute?.config ?? project.config;
+	let affected: Promise<Set<string>> | undefined;
+	const substituted = new Set<string>();
+	const uncompared = new Set<string>();
 	const recorded = project.config.generated?.files ?? {};
 	const from = project.config.version;
 	const first = [...new Set([project.config.generated?.cli ?? from, from])];
@@ -235,7 +286,7 @@ export function createBaseline(project: Project, deps?: Partial<BaselineDeps>): 
 	const load = (version: string) => {
 		let hashes = loaded.get(version);
 		if (!hashes) {
-			hashes = resolved.releaseBaseline(version, project.config).catch((error: unknown) => {
+			hashes = resolved.releaseBaseline(version, renderConfig).catch((error: unknown) => {
 				failed.set(version, firstLine(error));
 				return {};
 			});
@@ -277,18 +328,33 @@ export function createBaseline(project: Project, deps?: Partial<BaselineDeps>): 
 		async isUnchanged(path, content) {
 			const hash = hashContent(content);
 			if (recorded[path] === hash) return true;
+			if (substitute) {
+				affected ??= resolved.differingPaths(project.config, substitute.config);
+				const paths = await affected;
+				if (paths.has(path) || paths.has(currentPath(path))) {
+					substituted.add(path);
+					return false;
+				}
+			}
 			for (const batch of await batches()) if (await matches(batch, path, hash)) return true;
+			if (listError || failed.size > 0) uncompared.add(path);
 			return false;
 		},
 		problems() {
 			const out: string[] = [];
+			const files = (paths: Set<string>) =>
+				paths.size > 0 ? ` Kept as changed, not compared: ${[...paths].sort().join(", ")}.` : "";
+			if (substitute)
+				out.push(
+					`No tatara release generates tatara.json's options (${substitute.invalid}), so releases were rendered with ${substitute.change}; files that changes were compared only with tatara.json's record.${files(substituted)}`,
+				);
 			if (listError)
 				out.push(
-					`Could not list tatara releases (${listError}): files not recorded in tatara.json counted as changed.`,
+					`Could not list tatara releases (${listError}): files not recorded in tatara.json counted as changed.${files(uncompared)}`,
 				);
-			if (failed.size > 0)
+			else if (failed.size > 0)
 				out.push(
-					`Could not render tatara ${[...failed.keys()].join(", ")} to compare against (${[...failed.values()][0]}): files matching only those counted as changed.`,
+					`Could not render tatara ${[...failed.keys()].join(", ")} to compare against (${[...failed.values()][0]}): files matching only those counted as changed.${files(uncompared)}`,
 				);
 			return out;
 		},

@@ -1,4 +1,3 @@
-import { glob } from "tinyglobby";
 import { versionOf } from "../../paths.ts";
 import type { Codemod } from "../codemods.ts";
 import type { UpgradeContext } from "../context.ts";
@@ -129,10 +128,7 @@ export const authPackage: Codemod = {
 		await ctx.addDependency(AUTH, versionOf(AUTH));
 		if (keycloak) await ctx.addDependency(KEYCLOAK, versionOf(KEYCLOAK));
 
-		const sources = await glob(["src/**/*.ts", "tests/**/*.ts"], {
-			cwd: ctx.project.root,
-			ignore: ["src/generated/**"],
-		});
+		const sources = await ctx.list(["src/**/*.ts", "tests/**/*.ts"]);
 
 		// decide everything before changing anything
 		const ready: Group[] = [];

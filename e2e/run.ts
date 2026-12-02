@@ -829,6 +829,12 @@ async function runScenario(
 			writeFileSync(path, `${JSON.stringify(pkg, null, "\t")}\n`);
 			await sh(s.pm, ["install"], "install-cli");
 		})) &&
+		(await step("upgrade --dry-run", async () => {
+			const before = readFileSync(join(dir, "tatara.json"), "utf8");
+			await sh(tatara, ["upgrade", "--dry-run"], "upgrade-dry-run");
+			if (readFileSync(join(dir, "tatara.json"), "utf8") !== before)
+				throw new Error("--dry-run changed tatara.json");
+		})) &&
 		(await step("upgrade", async () => {
 			const out = await sh(tatara, ["upgrade", "--no-verify"], "upgrade");
 			const target = (

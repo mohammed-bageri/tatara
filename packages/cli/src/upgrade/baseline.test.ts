@@ -11,6 +11,7 @@ import {
 	createBaseline,
 	type FileHashes,
 	releaseBaseline,
+	renderableOptions,
 	renderRelease,
 	renderTarget,
 } from "./baseline.ts";
@@ -264,5 +265,81 @@ describe("createBaseline without the network", () => {
 			{ releasedVersions: async () => [], releaseBaseline: async () => ({}), cliVersion: "0.1.1" },
 		);
 		expect(await baseline.isUnchanged("src/core/a.ts", "a\r\nb\r\n")).toBe(true);
+	});
+
+	it("renders options no release accepts with the nearest valid set, and names what it couldn't compare", async () => {
+		const orgsOnly = project({
+			orm: "drizzle",
+			database: "postgres",
+			auth: "better-auth",
+			authMethods: ["orgs"],
+			generated: { cli: "0.1.1", files: {} },
+		});
+		const rendered: string[][] = [];
+		const baseline = createBaseline(orgsOnly, {
+			releasedVersions: async () => ["0.1.1"],
+			releaseBaseline: async (_version, config) => {
+				rendered.push(config.authMethods);
+				return {
+					"src/core/a.ts": hashContent("a\n"),
+					"src/modules/users/services/auth.ts": hashContent("password\n"),
+				};
+			},
+			differingPaths: async () => new Set(["src/modules/users/services/auth.ts"]),
+			cliVersion: "0.1.3",
+		});
+		expect(await baseline.isUnchanged("src/core/a.ts", "a\n")).toBe(true);
+		// the old path of a moved file counts as the file it became
+		expect(await baseline.isUnchanged("src/core/auth/auth.ts", "password\n")).toBe(false);
+		expect(await baseline.isUnchanged("src/modules/users/services/auth.ts", "password\n")).toBe(
+			false,
+		);
+		expect(rendered).toEqual([["password", "orgs"]]);
+		const problems = (baseline.problems?.() ?? []).join("\n");
+		expect(problems).toContain("better-auth needs at least one sign-in method");
+		expect(problems).toContain('auth method "password" added');
+		expect(problems).toContain(
+			"not compared: src/core/auth/auth.ts, src/modules/users/services/auth.ts.",
+		);
+	});
+
+	it("lists the files it could not compare when a release can't be rendered", async () => {
+		const baseline = createBaseline(project({ generated: { cli: "0.1.1", files: {} } }), {
+			releasedVersions: async () => ["0.1.1"],
+			releaseBaseline: async () => {
+				throw new Error("npx: network unreachable");
+			},
+			cliVersion: "0.1.3",
+		});
+		await baseline.isUnchanged("src/core/b.ts", "x");
+		await baseline.isUnchanged("src/core/a.ts", "x");
+		expect((baseline.problems?.() ?? []).join("\n")).toContain(
+			"not compared: src/core/a.ts, src/core/b.ts.",
+		);
+	});
+});
+
+describe("renderableOptions", () => {
+	const base: ProjectConfig = {
+		...minimalConfig,
+		orm: "drizzle",
+		database: "postgres",
+		auth: "better-auth",
+		authMethods: ["password"],
+	};
+
+	it("leaves valid options alone", () => {
+		expect(renderableOptions(base)).toBeUndefined();
+	});
+
+	it("adds a sign-in method to better-auth with only orgs", () => {
+		expect(renderableOptions({ ...base, authMethods: ["orgs"] })?.config.authMethods).toEqual([
+			"password",
+			"orgs",
+		]);
+	});
+
+	it("gives up on options it has no fix for", () => {
+		expect(renderableOptions({ ...base, orm: "none" })).toBeUndefined();
 	});
 });
