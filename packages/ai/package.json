@@ -24,6 +24,7 @@
 		"typecheck": "tsc --noEmit"
 	},
 	"peerDependencies": {
+		"@tatara/core": "^0.2.3",
 		"@google/genai": "^1.50.1",
 		"openai": "^6.42.0"
 	},
@@ -36,6 +37,7 @@
 		}
 	},
 	"devDependencies": {
+		"@tatara/core": "workspace:^",
 		"@google/genai": "^1.50.1",
 		"openai": "^6.42.0"
 	},

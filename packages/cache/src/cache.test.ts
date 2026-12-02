@@ -58,6 +58,22 @@ for (const [name, make] of drivers) {
 			expect(await cache.get("missing")).toBeNull();
 		});
 
+		it("reads many keys at once, in order, with null for the absent and expired", async () => {
+			const cache = fresh();
+			await cache.set("a", { n: 1 });
+			await cache.set("b", 2);
+			await cache.set("gone", 3, { ttlMs: 30 });
+			await wait(60);
+			expect(await cache.getMany(["b", "missing", "a", "gone", "b"])).toEqual([
+				2,
+				null,
+				{ n: 1 },
+				null,
+				2,
+			]);
+			expect(await cache.getMany([])).toEqual([]);
+		});
+
 		it("deletes keys one by one and by prefix, leaving the rest", async () => {
 			const cache = fresh();
 			await cache.set(orgKey("o1", "a"), 1);
@@ -290,5 +306,16 @@ describe("createCache", () => {
 		expect(orgKey("o1")).toBe("org:o1:");
 		expect(orgKey("o10", "x").startsWith(orgKey("o1"))).toBe(false);
 		expect(userKey("u:1", "prefs")).toBe("user:u%3A1:prefs");
+	});
+});
+
+describe("getMany on a store without it", () => {
+	it("falls back to one get per key", async () => {
+		const { getMany: _, ...store } = memoryStore();
+		const get = vi.spyOn(store, "get");
+		const cache = createCache(store, { prefix: "p" });
+		await cache.set("a", 1);
+		expect(await cache.getMany(["a", "b"])).toEqual([1, null]);
+		expect(get.mock.calls.map(([key]) => key)).toEqual(["p:a", "p:b"]);
 	});
 });

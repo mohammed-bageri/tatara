@@ -1,8 +1,18 @@
-/** @tatara/core: commands (and deploy), lifecycle, readiness, logger options, env, crypto, text and async helpers. */
+/** @tatara/core: commands (and deploy), lifecycle, readiness, logger options, env, crypto, text, async helpers (timeout, retry/backoff) and locks. */
 import { createLifecycle } from "./lifecycle.ts";
 import { createReadiness } from "./readiness.ts";
 
-export { mapWithConcurrency } from "./async.ts";
+export {
+	type BackoffPolicy,
+	backoff,
+	type ExponentialBackoff,
+	mapWithConcurrency,
+	type RetryOptions,
+	retry,
+	sleep,
+	TimeoutError,
+	withTimeout,
+} from "./async.ts";
 export {
 	type CommandContext,
 	type CommandDefinition,
@@ -38,6 +48,13 @@ export {
 	type ShutdownHookOptions,
 	type ShutdownPhase,
 } from "./lifecycle.ts";
+export {
+	createLock,
+	type Lock,
+	type LockOptions,
+	type LockResult,
+	type LockStore,
+} from "./lock.ts";
 export { type CoreLogger, type LoggerConfig, levelToSeverity, loggerOptions } from "./logger.ts";
 export {
 	createReadiness,

@@ -20,6 +20,7 @@
 		"version-packages": "changeset version && node scripts/sync-versions.ts && pnpm install --no-frozen-lockfile",
 		"release": "pnpm build && changeset publish",
 		"bench": "node bench/run.ts",
+		"bench:authz": "node bench/authz.ts",
 		"build:libs": "pnpm -r --filter \"./packages/*\" --filter \"!@tatara/cli\" --filter \"!create-tatara\" run build"
 	},
 	"devDependencies": {

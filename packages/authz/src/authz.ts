@@ -1,5 +1,4 @@
 import { OrgRequiredError, type Principal } from "@tatara/auth";
-import type { Cache } from "@tatara/cache";
 import {
 	BusinessRuleError,
 	ConflictError,
@@ -9,7 +8,11 @@ import {
 } from "@tatara/http";
 import type { Env, MiddlewareHandler } from "hono";
 import { createMiddleware } from "hono/factory";
-import { createPermissionCache, type PermissionCacheOptions } from "./cache.ts";
+import {
+	createPermissionCache,
+	type PermissionCacheOptions,
+	type PermissionSharedCache,
+} from "./cache.ts";
 import { assertGrantValid, type Catalog, InvalidGrantError, META_RESOURCES } from "./catalog.ts";
 import {
 	type AuditChangeType,
@@ -59,7 +62,7 @@ export interface AuthzOptions {
 	 * process is seen by all others. Without it, each process has its own cache (multi-replica
 	 * deployments may see up to `cacheTtlMs` of stale permissions after a revocation).
 	 */
-	sharedCache?: Cache;
+	sharedCache?: PermissionSharedCache;
 	/**
 	 * TTL for the local in-memory layer when `sharedCache` is set (default 1 s). Ignored without
 	 * a shared cache.
@@ -517,7 +520,10 @@ export function createAuthz<K extends string = string>(options: AuthzOptions) {
 		return getMember(orgId, userId);
 	}
 
-	/** Adds roles to many members; one that cannot take them is skipped with the reason. */
+	/**
+	 * Adds roles to many members; one that cannot take them is skipped with the reason. With the
+	 * store's batch methods, the members are read and written in one step each.
+	 */
 	async function addRolesToMembers(
 		actorId: string,
 		orgId: string,
@@ -529,15 +535,63 @@ export function createAuthz<K extends string = string>(options: AuthzOptions) {
 		if (roles.length === 0 || userIds.length === 0) return result;
 		// a bad role id fails the whole batch, before anyone changes
 		await rolesInOrg(orgId, roles);
-		for (const userId of new Set(userIds)) {
+		const skip = (userId: string, error: unknown) =>
+			result.skipped.push({ userId, reason: error instanceof Error ? error.message : "unknown" });
+		const one = async (userId: string) => {
 			try {
 				const current = (await store.memberRoles(orgId, userId)).map((r) => r.id);
 				await setMemberRoles(actorId, orgId, userId, [...current, ...roles]);
 				result.updated++;
 			} catch (error) {
-				result.skipped.push({ userId, reason: error instanceof Error ? error.message : "unknown" });
+				skip(userId, error);
+			}
+		};
+		const users = [...new Set(userIds)];
+		if (!store.memberRoleIds || !store.addMemberRoles) {
+			for (const userId of users) await one(userId);
+			return result;
+		}
+
+		const fit: string[] = [];
+		for (const userId of users) {
+			try {
+				await refuseUnfitHolder(orgId, userId);
+				fit.push(userId);
+			} catch (error) {
+				skip(userId, error);
 			}
 		}
+		const held = await store.memberRoleIds(orgId, fit);
+		const changes = fit
+			.map((userId) => {
+				const current = held.get(userId) ?? [];
+				return { userId, current, add: roles.filter((id) => !current.includes(id)) };
+			})
+			.filter((change) => change.add.length > 0);
+		try {
+			await store.addMemberRoles(
+				orgId,
+				changes.map(({ userId, add }) => ({ userId, roleIds: add })),
+				actorId,
+			);
+		} catch {
+			// nothing was written: member by member, so one bad member is skipped with its reason
+			for (const userId of fit) await one(userId);
+			return result;
+		}
+		result.updated += fit.length;
+		for (const { userId } of changes) await cache.invalidateMember(userId, orgId);
+		const entries = changes.map(({ userId, current }) => ({
+			orgId,
+			actorId,
+			targetUserId: userId,
+			changeType: "member_role_assigned" as const,
+			before: { roleIds: current },
+			after: { roleIds: [...new Set([...current, ...roles])] },
+		}));
+		if (store.writeAudits) {
+			if (entries.length > 0) await store.writeAudits(entries);
+		} else for (const entry of entries) await store.writeAudit(entry);
 		return result;
 	}
 
@@ -738,7 +792,7 @@ export type Authz<K extends string = string> = ReturnType<typeof createAuthz<K>>
 export function authzOrganizationHooks(
 	authz: Pick<Authz, "removeMemberAccess" | "grantSystemRole">,
 	options: {
-		/** the built-in role whoever creates an org gets (Sana: "admin"); false gives none */
+		/** the built-in role whoever creates an org gets (e.g. "admin"); false gives none */
 		creatorRole?: string | false;
 	} = {},
 ) {

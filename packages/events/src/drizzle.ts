@@ -121,6 +121,14 @@ export function drizzleEventStore<Executor = unknown>(
 			await (executor as any).insert(events).values(rows.map(toRow));
 		},
 
+		async insertPublishedEvents(executor, rows, publishedAt) {
+			if (rows.length === 0) return;
+			// biome-ignore lint/suspicious/noExplicitAny: the app's db or transaction
+			await (executor as any)
+				.insert(events)
+				.values(rows.map((row) => ({ ...toRow(row), [prop("publishedAt")]: publishedAt })));
+		},
+
 		async relayBatch({ ids, limit, now }, publish) {
 			// biome-ignore lint/suspicious/noExplicitAny: a drizzle transaction
 			return db.transaction(async (tx: any) => {
@@ -134,7 +142,7 @@ export function drizzleEventStore<Executor = unknown>(
 					// event) never waits on the relay, even when the relay dispatches in its own process
 					.for("no key update", { skipLocked: true });
 				if (rows.length === 0) return 0;
-				const published = await publish(rows);
+				const published = await publish(rows, tx);
 				if (published.length > 0) {
 					await tx
 						.update(events)

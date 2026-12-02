@@ -43,6 +43,16 @@ export function drizzleAuthzStore(db: any, tables: DrizzleAuthzTables): AuthzSto
 		after: string | null;
 	};
 
+	const auditRecord = (input: Omit<AuditRow, "id" | "at">) => ({
+		id: newId(),
+		orgId: input.orgId,
+		actorId: input.actorId,
+		targetUserId: input.targetUserId,
+		changeType: input.changeType,
+		before: input.before === undefined ? null : JSON.stringify(input.before),
+		after: input.after === undefined ? null : JSON.stringify(input.after),
+	});
+
 	function toOverlay(row: OverlayRecord): OverlayRow {
 		return { ...row, scope: toScope(row.scope), effect: row.effect as OverlayEffect };
 	}
@@ -236,6 +246,26 @@ export function drizzleAuthzStore(db: any, tables: DrizzleAuthzTables): AuthzSto
 			return hydrate(roles, orgId);
 		},
 
+		async memberRoleIds(orgId, userIds) {
+			const byUser = new Map<string, string[]>();
+			if (userIds.length === 0) return byUser;
+			const rows: { userId: string; roleId: string }[] = await db
+				.select({ userId: authzMemberRoles.userId, roleId: authzMemberRoles.roleId })
+				.from(authzMemberRoles)
+				.where(and(eq(authzMemberRoles.orgId, orgId), inArray(authzMemberRoles.userId, userIds)));
+			for (const row of rows)
+				byUser.set(row.userId, [...(byUser.get(row.userId) ?? []), row.roleId]);
+			return byUser;
+		},
+
+		async addMemberRoles(orgId, assignments, by) {
+			const rows = assignments.flatMap(({ userId, roleIds }) =>
+				roleIds.map((roleId) => ({ id: newId(), orgId, userId, roleId, assignedBy: by })),
+			);
+			// one statement is atomic on its own
+			if (rows.length > 0) await db.insert(authzMemberRoles).values(rows);
+		},
+
 		async assignRole(orgId, userId, roleId, by) {
 			const existing = await db
 				.select({ id: authzMemberRoles.id })
@@ -387,15 +417,11 @@ export function drizzleAuthzStore(db: any, tables: DrizzleAuthzTables): AuthzSto
 		},
 
 		async writeAudit(input) {
-			await db.insert(authzAuditLog).values({
-				id: newId(),
-				orgId: input.orgId,
-				actorId: input.actorId,
-				targetUserId: input.targetUserId,
-				changeType: input.changeType,
-				before: input.before === undefined ? null : JSON.stringify(input.before),
-				after: input.after === undefined ? null : JSON.stringify(input.after),
-			});
+			await db.insert(authzAuditLog).values(auditRecord(input));
+		},
+
+		async writeAudits(inputs) {
+			if (inputs.length > 0) await db.insert(authzAuditLog).values(inputs.map(auditRecord));
 		},
 
 		async listAudit(orgId, limit, before) {

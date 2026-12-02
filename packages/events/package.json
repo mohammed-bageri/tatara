@@ -32,12 +32,13 @@
 		"typecheck": "tsc --noEmit"
 	},
 	"peerDependencies": {
-		"@tatara/core": "^0.2.1",
+		"@tatara/core": "^0.2.3",
 		"drizzle-orm": "^0.45.4",
 		"zod": "^4.6.7"
 	},
 	"devDependencies": {
 		"@tatara/core": "workspace:^",
+		"@tatara/jobs": "workspace:^",
 		"drizzle-orm": "^0.45.4",
 		"zod": "^4.6.7",
 		"pino": "^10.4.0",

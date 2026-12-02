@@ -1,6 +1,6 @@
 import { AsyncLocalStorage } from "node:async_hooks";
 import { randomUUID } from "node:crypto";
-import type { CoreLogger } from "@tatara/core";
+import { backoff, type CoreLogger, TimeoutError, withTimeout } from "@tatara/core";
 import { z } from "zod";
 import {
 	defineEvent,
@@ -24,9 +24,9 @@ export const MISSED_BY_DISPATCH = "missed by dispatch; created by the reconcile 
 const EMIT_CHUNK = 1000;
 
 /** A relay publish that did not settle within `publishTimeoutMs`: the broker hangs, not refuses. */
-export class PublishTimeoutError extends Error {
+export class PublishTimeoutError extends TimeoutError {
 	constructor(timeoutMs: number) {
-		super(`Event publish timed out after ${timeoutMs}ms`);
+		super(timeoutMs, `Event publish timed out after ${timeoutMs}ms`);
 		this.name = "PublishTimeoutError";
 	}
 }
@@ -50,13 +50,19 @@ export interface EventsSchedule {
 	run(): Promise<void>;
 }
 
+interface EnqueueOptions {
+	orgId?: string | null;
+	requestId?: string | null;
+	executor?: unknown;
+}
+
 /** What the relay needs of `@tatara/jobs`' producer. */
 export interface EventsJobs {
-	enqueue(
-		topic: never,
-		data: never,
-		options?: { orgId?: string | null; requestId?: string | null },
-	): Promise<string>;
+	enqueue(topic: never, data: never, options?: EnqueueOptions): Promise<string>;
+	/** many jobs in one write, when the producer has it */
+	enqueueMany?(topic: never, data: never, options?: EnqueueOptions): Promise<string[]>;
+	/** `transactional`: the driver writes jobs in a transaction passed as `executor` (Postgres) */
+	driver?: { transactional?: boolean };
 }
 
 export interface EventsOptions<Executor, Defs extends readonly EventDefinition[]> {
@@ -72,6 +78,14 @@ export interface EventsOptions<Executor, Defs extends readonly EventDefinition[]
 	 * jobs, the relay dispatches in its own process.
 	 */
 	jobs?: EventsJobs;
+	/**
+	 * The jobs driver's executor for one of the store's transactions (`inTransaction` in a
+	 * generated app). With a transactional jobs driver (Postgres) on the same database, `emit`
+	 * enqueues each event's dispatch in the caller's transaction and stores the event as published,
+	 * so the relay has nothing to do for it; the relay, for events stored otherwise, enqueues in its
+	 * own transaction. Either way each event is published exactly once. Other drivers ignore it.
+	 */
+	jobsExecutor?: (tx: Executor) => unknown;
 	logger: CoreLogger;
 	/**
 	 * Validates event names at registration and emit: a RegExp pattern or a function returning an
@@ -84,7 +98,7 @@ export interface EventsOptions<Executor, Defs extends readonly EventDefinition[]
 	fastPathCooldownMs?: number;
 	/** a delivery is dead after this many attempts (default 8) */
 	maxAttempts?: number;
-	/** delay before the next attempt after `attempts` failures (default min(2^n × 15s, 1h)) */
+	/** delay before the next attempt after `attempts` failures (default min(2^n × 15s, 1h), less up to 20% jitter) */
 	backoffMs?: (attempts: number) => number;
 	/** a `running` claim older than this belongs to a crashed runner and is retried (default 5 min) */
 	staleClaimMs?: number;
@@ -155,12 +169,18 @@ export function createEvents<
 	const publishTimeoutMs = options.publishTimeoutMs ?? 2_500;
 	const fastPathCooldownMs = options.fastPathCooldownMs ?? 30_000;
 	const maxAttempts = options.maxAttempts ?? 8;
-	const backoffMs = options.backoffMs ?? ((n: number) => Math.min(2 ** n * 15_000, 3_600_000));
+	const backoffMs =
+		options.backoffMs ?? ((n: number) => backoff({ baseMs: 30_000, maxMs: 3_600_000 }, n));
 	const staleClaimMs = options.staleClaimMs ?? 5 * 60_000;
 	const reconcileLookbackMs = options.reconcileLookbackMs ?? 30 * 60_000;
 	const reconcileGraceMs = options.reconcileGraceMs ?? 2 * 60_000;
 	const retentionMonths = options.retentionMonths ?? 13;
 	const validator = options.eventNamePattern;
+	// only a driver that writes in the transaction makes the publish exactly-once
+	const jobsExecutor =
+		options.jobs && options.jobsExecutor && options.jobs.driver?.transactional
+			? options.jobsExecutor
+			: undefined;
 
 	const definitions = new Map<string, EventDefinition>();
 	if (options.events) {
@@ -227,10 +247,18 @@ export function createEvents<
 		const def = definitionOf(event);
 		const at = now();
 		const rows = inputs.map((input) => row(def, input, at));
+		const ids = rows.map((r) => r.id);
+		const insertPublished = store.insertPublishedEvents?.bind(store);
+		if (jobsExecutor && insertPublished && executor !== undefined) {
+			// the dispatch commits with the events: nothing is left for the relay
+			for (let i = 0; i < rows.length; i += EMIT_CHUNK)
+				await insertPublished(executor, rows.slice(i, i + EMIT_CHUNK), at);
+			await enqueueDispatch(rows, jobsExecutor(executor));
+			return ids;
+		}
 		for (let i = 0; i < rows.length; i += EMIT_CHUNK) {
 			await store.insertEvents(executor, rows.slice(i, i + EMIT_CHUNK));
 		}
-		const ids = rows.map((r) => r.id);
 		context.getStore()?.ids.push(...ids);
 		return ids;
 	}
@@ -240,25 +268,27 @@ export function createEvents<
 	let fastPathPausedUntil = 0;
 	const fastPathEnabled = () => now().getTime() >= fastPathPausedUntil;
 
-	async function withTimeout(fn: () => Promise<unknown>, timeoutMs: number): Promise<void> {
-		let timer: NodeJS.Timeout | undefined;
-		const timeout = new Promise<never>((_, reject) => {
-			timer = setTimeout(() => reject(new PublishTimeoutError(timeoutMs)), timeoutMs);
-		});
-		try {
-			await Promise.race([fn(), timeout]);
-		} finally {
-			clearTimeout(timer);
+	const enqueue = options.jobs?.enqueue.bind(options.jobs) as
+		| ((topic: string, data: unknown, options?: EnqueueOptions) => Promise<string>)
+		| undefined;
+	const enqueueMany = options.jobs?.enqueueMany?.bind(options.jobs) as
+		| ((topic: string, data: unknown[], options?: EnqueueOptions) => Promise<string[]>)
+		| undefined;
+
+	/** Enqueues the events' dispatch jobs with `executor`, one write per org where possible. */
+	async function enqueueDispatch(
+		events: readonly { id: string; orgId: string | null }[],
+		executor: unknown,
+	): Promise<void> {
+		if (!enqueue) return;
+		const byOrg = new Map<string | null, string[]>();
+		for (const e of events) byOrg.set(e.orgId, [...(byOrg.get(e.orgId) ?? []), e.id]);
+		for (const [orgId, ids] of byOrg) {
+			const data = ids.map((eventId) => ({ eventId }));
+			if (enqueueMany) await enqueueMany(EVENTS_TOPIC, data, { orgId, executor });
+			else for (const item of data) await enqueue(EVENTS_TOPIC, item, { orgId, executor });
 		}
 	}
-
-	const enqueue = options.jobs?.enqueue.bind(options.jobs) as
-		| ((
-				topic: string,
-				data: unknown,
-				options?: { orgId?: string | null; requestId?: string | null },
-		  ) => Promise<string>)
-		| undefined;
 
 	function publishOne(
 		event: { id: string; orgId: string | null },
@@ -267,6 +297,7 @@ export function createEvents<
 		return withTimeout(
 			() => send(EVENTS_TOPIC, { eventId: event.id }, { orgId: event.orgId }),
 			publishTimeoutMs,
+			() => new PublishTimeoutError(publishTimeoutMs),
 		);
 	}
 
@@ -274,7 +305,9 @@ export function createEvents<
 	 * Lock, publish, mark: unpublished events go out in outbox order and the ones that made it are
 	 * marked before the transaction commits. The batch stops at the first failure (the broker will
 	 * most likely fail the rest too); the rest wait for the next sweep. An event can be published
-	 * twice (a timed-out publish may still land), never lost; dispatch dedupes per subscriber.
+	 * twice (a timed-out publish may still land), never lost; dispatch dedupes per subscriber. With
+	 * `jobsExecutor` on a transactional driver the jobs are written in the batch's transaction
+	 * instead: exactly once, and a failure leaves the whole batch unpublished.
 	 * Without jobs, the events are dispatched in this process once the batch has committed: the
 	 * subscribers' work never runs inside the relay's transaction or holds its row locks. A dispatch
 	 * that fails then leaves the reconcile sweep to create the deliveries it missed.
@@ -295,7 +328,12 @@ export function createEvents<
 			}
 			return count;
 		}
-		return store.relayBatch({ ids: input.ids, limit, now: now() }, async (batch) => {
+		return store.relayBatch({ ids: input.ids, limit, now: now() }, async (batch, tx) => {
+			if (jobsExecutor && tx !== undefined) {
+				// the jobs commit with the marks: each event goes out once, and a failure leaves both
+				await enqueueDispatch(batch, jobsExecutor(tx));
+				return batch.map((event) => event.id);
+			}
 			const succeeded: string[] = [];
 			for (const event of batch) {
 				try {

@@ -20,13 +20,25 @@ export interface PermissionCache {
 	invalidateAll(): Promise<void>;
 }
 
+/** A cached set as stored in the shared cache, with the version it was computed under. */
+interface StoredPermissions {
+	version: string;
+	grants: EffectivePermissions["grants"];
+	denies: string[];
+	roles: string[];
+}
+
 /** What was invalidated: one member (in one org, or everywhere), or everything. */
 export type PermissionInvalidation =
 	| { kind: "member"; userId: string; orgId?: string }
 	| { kind: "all" };
 
+/** What the permission cache uses of a `Cache`; `getMany` is optional for caches that predate it. */
+export type PermissionSharedCache = Pick<Cache, "get" | "set" | "increment"> &
+	Partial<Pick<Cache, "getMany">>;
+
 export interface PermissionCacheOptions {
-	sharedCache?: Cache;
+	sharedCache?: PermissionSharedCache;
 	localTtlMs?: number;
 	/** after every invalidation, e.g. to drop a revoked member's realtime connections */
 	onInvalidate?: (event: PermissionInvalidation) => void | Promise<void>;
@@ -37,9 +49,10 @@ export interface PermissionCacheOptions {
 /**
  * Permission cache with optional shared backend.
  *
- * When `sharedCache` is provided, uses versioned keys: global, per-org, per-member-in-org and
- * per-member counters in the shared cache that invalidation bumps. A cached entry is keyed by all
- * four, so any bump invalidates every process at once. A very short local in-memory layer (≤1 s,
+ * When `sharedCache` is provided, uses versioned entries: global, per-org, per-member-in-org and
+ * per-member counters in the shared cache that invalidation bumps. A cached entry records all
+ * four and counts only while they still match, so any bump invalidates every process at once. A
+ * check reads the counters and the entry in one round trip (`getMany`). A very short local in-memory layer (≤1 s,
  * configurable via `localTtlMs`) absorbs hot paths. A failing shared cache is reported through
  * `onError` and the check falls back to the store; it never fails a check.
  *
@@ -85,7 +98,8 @@ export function createPermissionCache(
 		};
 	}
 
-	// Shared cache with versioned keys + short local layer
+	// Shared cache with versioned entries + short local layer
+	const shared = sharedCache;
 	const localCache = new Map<
 		string,
 		{ value: EffectivePermissions; version: string; expires: number }
@@ -94,24 +108,38 @@ export function createPermissionCache(
 	const orgKey = (orgId: string) => `authz:v:o:${orgId}`;
 	const memberKey = (orgId: string, userId: string) => `authz:v:m:${orgId}:${userId}`;
 	const userKey = (userId: string) => `authz:v:u:${userId}`;
-	const permKey = (orgId: string, userId: string, roles: string[], version: string) =>
-		`authz:p:${orgId}:${userId}:${version}:${[...roles].sort().join(",")}`;
+	// one entry per member and roles; it records the counters it was computed under
+	const permKey = (orgId: string, userId: string, roles: string[]) =>
+		`authz:p2:${orgId}:${userId}:${[...roles].sort().join(",")}`;
 	const localKey = (orgId: string, userId: string, roles: string[]) =>
 		`${orgId}:${userId}:${[...roles].sort().join(",")}`;
 
-	/** every counter a cached set depends on: a bump of any one of them changes the key */
-	async function version(orgId: string, userId: string): Promise<string> {
-		const parts = await Promise.all(
-			[GLOBAL, orgKey(orgId), memberKey(orgId, userId), userKey(userId)].map(
-				async (key) => (await sharedCache?.get<number>(key)) ?? 0,
-			),
-		);
-		return parts.join(".");
+	/** the counters a cached set depends on (a bump of any one changes the version), and the entry */
+	async function read(
+		orgId: string,
+		userId: string,
+		roles: string[],
+	): Promise<{ version: string; stored: StoredPermissions | null }> {
+		const keys = [
+			GLOBAL,
+			orgKey(orgId),
+			memberKey(orgId, userId),
+			userKey(userId),
+			permKey(orgId, userId, roles),
+		];
+		const values = shared.getMany
+			? await shared.getMany<unknown>(keys)
+			: await Promise.all(keys.map((key) => shared.get<unknown>(key)));
+		const version = values
+			.slice(0, 4)
+			.map((n) => n ?? 0)
+			.join(".");
+		return { version, stored: (values[4] as StoredPermissions | null | undefined) ?? null };
 	}
 
 	async function bump(key: string): Promise<void> {
 		try {
-			await sharedCache?.increment(key);
+			await shared.increment(key);
 		} catch (error) {
 			// the change is already written: report it (other processes may be stale for up to
 			// ttlMs) rather than fail it
@@ -119,17 +147,13 @@ export function createPermissionCache(
 		}
 	}
 
-	interface SerializedEffectivePermissions {
-		grants: EffectivePermissions["grants"];
-		denies: string[];
-		roles: string[];
-	}
-	const serialize = (value: EffectivePermissions): SerializedEffectivePermissions => ({
+	const serialize = (value: EffectivePermissions, version: string): StoredPermissions => ({
+		version,
 		grants: value.grants,
 		denies: Array.from(value.denies),
 		roles: value.roles,
 	});
-	const deserialize = (serialized: SerializedEffectivePermissions): EffectivePermissions => ({
+	const deserialize = (serialized: StoredPermissions): EffectivePermissions => ({
 		grants: serialized.grants,
 		denies: new Set(serialized.denies),
 		roles: serialized.roles,
@@ -138,15 +162,12 @@ export function createPermissionCache(
 	return {
 		async get(orgId, userId, roles) {
 			try {
-				const current = await version(orgId, userId);
+				const { version: current, stored } = await read(orgId, userId, roles);
 				const local = localCache.get(localKey(orgId, userId, roles));
 				if (local && local.expires >= Date.now() && local.version === current)
 					return { value: local.value, version: current };
-				const cached = await sharedCache.get<SerializedEffectivePermissions>(
-					permKey(orgId, userId, roles, current),
-				);
-				if (!cached) return { version: current };
-				const value = deserialize(cached);
+				if (stored?.version !== current) return { version: current };
+				const value = deserialize(stored);
 				localCache.set(localKey(orgId, userId, roles), {
 					value,
 					version: current,
@@ -161,10 +182,8 @@ export function createPermissionCache(
 
 		async set(orgId, userId, roles, value, versionArg) {
 			try {
-				const current = versionArg ?? (await version(orgId, userId));
-				await sharedCache.set(permKey(orgId, userId, roles, current), serialize(value), {
-					ttlMs,
-				});
+				const current = versionArg ?? (await read(orgId, userId, roles)).version;
+				await shared.set(permKey(orgId, userId, roles), serialize(value, current), { ttlMs });
 				if (localCache.size > 10_000) localCache.clear();
 				localCache.set(localKey(orgId, userId, roles), {
 					value,

@@ -51,13 +51,23 @@ export interface EventStore<Executor = unknown> {
 	/** Writes events with the caller's transaction, so they exist exactly when it commits. */
 	insertEvents(executor: Executor, events: readonly NewEvent[]): Promise<void>;
 	/**
+	 * Optional: `insertEvents`, with the events already marked published at `publishedAt` (their
+	 * dispatch was enqueued in the same transaction), so the relay never picks them up.
+	 */
+	insertPublishedEvents?(
+		executor: Executor,
+		events: readonly NewEvent[],
+		publishedAt: Date,
+	): Promise<void>;
+	/**
 	 * In one transaction: locks up to `limit` unpublished events in outbox order (only `ids`, when
-	 * given), skipping rows another relay holds; passes them to `publish`; marks published the ids
-	 * it returns. Returns how many were marked. A failure leaves every row unpublished.
+	 * given), skipping rows another relay holds; passes them to `publish`, with the transaction
+	 * when the store has one; marks published the ids it returns. Returns how many were marked. A
+	 * failure leaves every row unpublished.
 	 */
 	relayBatch(
 		options: { ids?: readonly string[]; limit: number; now: Date },
-		publish: (events: { id: string; orgId: string | null }[]) => Promise<string[]>,
+		publish: (events: { id: string; orgId: string | null }[], tx?: Executor) => Promise<string[]>,
 	): Promise<number>;
 	findEvent(id: string): Promise<EventRecord | null>;
 	/** Creates the delivery as `running` under `token`; null when the pair already has one. */

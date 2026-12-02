@@ -115,6 +115,20 @@ export interface AuthzStore {
 		by: string | null,
 	): Promise<void>;
 	/**
+	 * Optional, for `addRolesToMembers`: the role ids each of `userIds` holds in the org, in one
+	 * read. A user with none may be missing from the map. Without it, members are read one by one.
+	 */
+	memberRoleIds?(orgId: string, userIds: string[]): Promise<Map<string, string[]>>;
+	/**
+	 * Optional, for `addRolesToMembers`: adds role assignments of many members in one step
+	 * (atomic; none of them listed already exist). Without it, members are written one by one.
+	 */
+	addMemberRoles?(
+		orgId: string,
+		assignments: { userId: string; roleIds: string[] }[],
+		by: string | null,
+	): Promise<void>;
+	/**
 	 * Explicit holders of `resource:action` in an org, read at decision time (no cache).
 	 * `executor` is the caller's transaction, when it passes one, so it sees its own writes.
 	 */
@@ -131,6 +145,8 @@ export interface AuthzStore {
 	addOverlay(input: Omit<OverlayRow, "id" | "createdAt">): Promise<string>;
 	removeOverlay(orgId: string, userId: string, overlayId: string): Promise<OverlayRow | null>;
 	writeAudit(input: Omit<AuditRow, "id" | "at">): Promise<void>;
+	/** Optional: many audit entries in one write. Without it, `writeAudit` is called per entry. */
+	writeAudits?(inputs: Omit<AuditRow, "id" | "at">[]): Promise<void>;
 	/** newest first; with `before`, only entries older than that cursor */
 	listAudit(orgId: string, limit: number, before?: AuditCursor): Promise<AuditRow[]>;
 }

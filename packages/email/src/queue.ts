@@ -3,7 +3,7 @@
  * held), then a schedule drains it with retries and backoff, consulting the suppression list and
  * adding unsubscribe links. Every send and final failure goes in the send log.
  */
-import type { CoreLogger } from "@tatara/core";
+import { backoff as backoffDelay, type CoreLogger } from "@tatara/core";
 import { layoutLabels } from "./layout.ts";
 import type { Mailer, SentEmail } from "./mailer.ts";
 import { hashVariables } from "./placeholders.ts";
@@ -358,7 +358,7 @@ export function createEmailQueue(options: EmailQueueOptions) {
 				});
 				logger.error({ jobId: job.id, attempts, err: message }, "email failed for good");
 			} else {
-				const delay = backoff[Math.min(attempts - 1, backoff.length - 1)]!;
+				const delay = backoffDelay(backoff, attempts);
 				const updated = await store.update(
 					job.id,
 					{

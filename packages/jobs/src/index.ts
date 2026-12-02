@@ -18,7 +18,7 @@ export {
 export type { JobDriver, Outgoing, UniqueKey } from "./driver.ts";
 export { type InlineDriver, inlineDriver } from "./inline.ts";
 export { createJobs, type EnqueueOptions } from "./jobs.ts";
-export { lazyRedis, withLock } from "./redis.ts";
+export { lazyRedis, redisLock, withLock } from "./redis.ts";
 export { startWorker, type WorkerOptions } from "./run.ts";
 export { backoffDelay, type JobHandler, jobHandler, type Outcome } from "./runner.ts";
 export {

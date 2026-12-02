@@ -32,6 +32,9 @@ importers:
       '@google/genai':
         specifier: ^1.50.1
         version: 1.52.0
+      '@tatara/core':
+        specifier: workspace:^
+        version: link:../core
       openai:
         specifier: ^6.42.0
         version: 6.49.0(@aws-sdk/credential-provider-node@3.972.91)(@smithy/signature-v4@5.7.5)(ws@8.21.3)(zod@4.6.7)
@@ -93,6 +96,9 @@ importers:
       '@tatara/http':
         specifier: workspace:^
         version: link:../http
+      '@types/pg':
+        specifier: 8.23.1
+        version: 8.23.1
       better-auth:
         specifier: ^1.7.8
         version: 1.7.14(@opentelemetry/api@1.10.0)(drizzle-orm@0.45.4(@opentelemetry/api@1.10.0)(@types/pg@8.23.1)(kysely@0.29.7)(mysql2@3.24.6(@types/node@24.19.2))(pg@8.23.1))(mysql2@3.24.6(@types/node@24.19.2))(pg@8.23.1)(vitest@5.0.4(@opentelemetry/api@1.10.0)(@types/node@24.19.2)(vite@8.3.4(@types/node@24.19.2)(terser@5.51.2)(yaml@2.9.1)))
@@ -102,6 +108,9 @@ importers:
       hono:
         specifier: ^4.13.13
         version: 4.13.14
+      pg:
+        specifier: ^8.23.1
+        version: 8.23.1
       pino:
         specifier: ^10.4.0
         version: 10.4.0
@@ -111,6 +120,9 @@ importers:
 
   packages/cache:
     devDependencies:
+      '@tatara/core':
+        specifier: workspace:^
+        version: link:../core
       '@types/pg':
         specifier: 8.23.1
         version: 8.23.1
@@ -257,6 +269,9 @@ importers:
       '@tatara/core':
         specifier: workspace:^
         version: link:../core
+      '@tatara/jobs':
+        specifier: workspace:^
+        version: link:../jobs
       '@types/pg':
         specifier: 8.23.1
         version: 8.23.1
@@ -3988,6 +4003,7 @@ packages:
   yuku-core@0.19.0:
     resolution: {integrity: sha512-kYK9e1XdfirNhkipzW0wmMcSWcVF/CWnuugodfVYRCUwvoBefweL9HzB96OiKEhsx78V5WbUxbJqlizMX869Qg==}
     engines: {node: '>=14.18.0'}
+    deprecated: 'Yuku is now one package with one core. Use "yuku" instead: https://yuku.fyi/javascript/. Existing installs keep working but get no more fixes.'
 
   yuku-parser@0.19.0:
     resolution: {integrity: sha512-XrBh9ZiQK5mJVRxZBAvD6LwRyAYrK3MFtH3+onyuxFL5hFD44EC3QOmIC1FjTj6H2MMwq46/NAI+NZxLZPZgxg==}
