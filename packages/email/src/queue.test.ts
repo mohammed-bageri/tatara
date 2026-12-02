@@ -7,6 +7,7 @@ import {
 	createUnsubscribeTokens,
 	defineEmail,
 	definitionRenderer,
+	type EmailJobPatch,
 	type EmailMessage,
 	type EmailQueueOptions,
 	memoryEmailQueueStore,
