@@ -8,7 +8,13 @@ import { S3Client } from "@aws-sdk/client-s3";
 import { Storage as GcsClient } from "@google-cloud/storage";
 import { describe, expect, it } from "vitest";
 import { gcsStorage } from "./gcs.ts";
-import { collect, finalizeUpload, type UploadForm } from "./index.ts";
+import {
+	collect,
+	createUploadForm,
+	finalizeUpload,
+	quarantineKey,
+	type UploadForm,
+} from "./index.ts";
 import { s3ClientConfig, s3Storage } from "./s3.ts";
 
 const S3 = process.env.STORAGE_IT_S3;
@@ -47,28 +53,30 @@ describe.skipIf(!S3)("s3Storage on an S3 server", () => {
 		createBucket: true,
 	});
 
-	it("form uploads enforce the size range and type, and finalize checks the bytes", async () => {
+	it("form uploads enforce size and type, and finalize promotes only checked bytes", async () => {
 		await store.ensureBucket();
-		const form = await store.uploadForm(`u/${run}.png`, {
-			contentType: "image/png",
-			maxBytes: 1000,
-		});
+		const key = `u/${run}.png`;
+		const form = await createUploadForm(store, key, policy, { contentType: "image/png" });
 		expect((await post(form, new Uint8Array(2000), "image/png")).ok).toBe(false);
+		// the signed policy pins Content-Type: a form claiming another type is refused
+		const retyped = { ...form, fields: { ...form.fields, "Content-Type": "text/html" } };
+		expect((await post(retyped, PNG, "text/html")).ok).toBe(false);
 		expect((await post(form, PNG, "image/png")).status).toBe(204);
-		expect(
-			await finalizeUpload(store, `u/${run}.png`, policy, { declaredType: "image/png" }),
-		).toMatchObject({ ok: true, size: PNG.byteLength });
-		// the policy binds the declared type; the bytes are only checked by finalize
-		const fake = await store.uploadForm(`u/${run}-fake.png`, {
-			contentType: "image/png",
-			maxBytes: 1000,
+		expect(await store.stat(key)).toBeNull();
+		expect(await finalizeUpload(store, key, policy, { declaredType: "image/png" })).toMatchObject({
+			ok: true,
+			key,
+			size: PNG.byteLength,
 		});
-		expect((await post(fake, new TextEncoder().encode("<html>"), "image/png")).ok).toBe(true);
-		expect(await finalizeUpload(store, `u/${run}-fake.png`, policy)).toMatchObject({
+		// the form still works, but only ever writes the quarantine key
+		expect((await post(form, new TextEncoder().encode("<html>"), "image/png")).status).toBe(204);
+		expect(await store.get(key)).toEqual(PNG);
+		expect(await finalizeUpload(store, key, policy)).toMatchObject({
 			ok: false,
 			code: "TYPE_NOT_ALLOWED",
 		});
-		expect(await store.stat(`u/${run}-fake.png`)).toBeNull();
+		expect(await store.get(key)).toEqual(PNG);
+		expect(await store.stat(form.uploadKey)).toBeNull();
 	});
 
 	it("multipart: presigned parts, then complete", async () => {
@@ -147,19 +155,22 @@ describe.skipIf(!GCS)("gcsStorage on fake-gcs-server", () => {
 
 	it("resumable uploads finish with the last chunk and pass finalize", async () => {
 		const key = `u/${run}.png`;
-		const upload = await store.createMultipartUpload(key, { contentType: "image/png" });
+		const upload = await store.createMultipartUpload(quarantineKey(key), {
+			contentType: "image/png",
+		});
 		expect(upload.protocol).toBe("gcs-resumable");
-		const url = await store.partUrl(key, upload.uploadId, 1);
+		const url = await store.partUrl(quarantineKey(key), upload.uploadId, 1);
 		const res = await fetch(url, {
 			method: "PUT",
 			body: PNG,
 			headers: { "Content-Range": `bytes 0-${PNG.byteLength - 1}/${PNG.byteLength}` },
 		});
 		expect(res.ok).toBe(true);
-		await store.completeMultipartUpload(key, upload.uploadId, []);
+		await store.completeMultipartUpload(quarantineKey(key), upload.uploadId, []);
 		expect(await finalizeUpload(store, key, policy, { declaredType: "image/png" })).toMatchObject({
 			ok: true,
 		});
+		expect(await store.get(key)).toEqual(PNG);
 		await expect(
 			store.completeMultipartUpload(`u/${run}-never.png`, upload.uploadId, []),
 		).rejects.toThrow(/not complete/);

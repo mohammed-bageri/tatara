@@ -137,3 +137,55 @@ describe("validateUploadContent", () => {
 		});
 	});
 });
+
+describe("text uploads never become markup", () => {
+	const html = new TextEncoder().encode("<html><script>alert(1)</script></html>");
+	const xhtml = new TextEncoder().encode(
+		'<x xmlns="http://www.w3.org/1999/xhtml"><script>alert(1)</script></x>',
+	);
+
+	it.each(["application/xml", "text/xml", "text/html", "application/xhtml+xml", "image/svg+xml"])(
+		"refuses text declared as %s",
+		(declared) => {
+			const allowed = { allowedTypes: ["text/plain", declared], maxBytes: 1000 };
+			expect(validateUploadContent(xhtml, allowed, { declaredType: declared })).toMatchObject({
+				ok: false,
+				code: "TYPE_MISMATCH",
+			});
+		},
+	);
+
+	it("serves text allowed under a markup type as text/plain", () => {
+		const allowed = { allowedTypes: ["application/xml", "text/plain"], maxBytes: 1000 };
+		expect(validateUploadContent(html, allowed)).toMatchObject({
+			ok: true,
+			type: "text/plain",
+			contentType: "text/plain; charset=utf-8",
+		});
+		expect(
+			validateUploadContent(
+				html,
+				{ allowedTypes: ["text/csv"], maxBytes: 1000 },
+				{ declaredType: "text/csv" },
+			),
+		).toMatchObject({
+			contentType: "text/csv; charset=utf-8",
+		});
+	});
+
+	it("needs the whole file to judge text", () => {
+		expect(() =>
+			validateUploadContent(html, { allowedTypes: ["text/plain"], maxBytes: 1000 }, { size: 500 }),
+		).toThrow(/whole file/);
+	});
+
+	it("looks for an <svg> root past the first 4 KiB", () => {
+		const late = new TextEncoder().encode(
+			`<!--${"x".repeat(10_000)}--><svg xmlns="http://www.w3.org/2000/svg"><script>x</script></svg>`,
+		);
+		expect(detectFileType(late)?.mime).toBe("image/svg+xml");
+		expect(
+			validateUploadContent(late, { allowedTypes: ["text/plain"], maxBytes: 100_000 }),
+		).toMatchObject({ ok: false, code: "TYPE_NOT_ALLOWED" });
+	});
+});

@@ -75,6 +75,8 @@ export {
 	type FinalizeOptions,
 	type FinalizeResult,
 	finalizeUpload,
+	QUARANTINE_PREFIX,
+	quarantineKey,
 	type UploadFormRequest,
 } from "./uploads.ts";
 export {

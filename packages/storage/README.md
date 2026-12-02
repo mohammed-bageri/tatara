@@ -89,7 +89,10 @@ The S3 and GCS drivers (`BucketStorage`) let the client send files straight to s
   `completeMultipartUpload` checks the object exists. `abortMultipartUpload` frees an unfinished one.
   Configure bucket CORS to expose `ETag` for browser multipart uploads.
 
-Then **finalize**: the signed limits bind what the client declares, not what the bytes are.
+Then **finalize**: the signed limits bind what the client declares, not what the bytes are, and a
+signed form stays usable until it expires. So clients upload to a quarantine key
+(`quarantineKey(key)`, under `_uploads/`; keep it private and expire it with a lifecycle rule), and
+only `finalizeUpload` writes the real key.
 
 ```ts
 import { createUploadForm, finalizeUpload, type UploadPolicy } from "@tatara/storage";
@@ -101,15 +104,17 @@ const AVATAR: UploadPolicy = {
 	svg: { sanitize: false }, // the default: reject, never rewrite
 };
 const form = await createUploadForm(storage, key, AVATAR, { contentType: body.contentType });
-// …the client uploads, then tells the server:
+// …the client POSTs to form.url (form.uploadKey), then tells the server:
 const result = await finalizeUpload(storage, key, AVATAR, { declaredType: body.contentType });
-if (!result.ok) throw new AppError(400, result.code, result.error); // the object is already deleted
+if (!result.ok) throw new AppError(400, result.code, result.error); // the upload is already deleted
 ```
 
-`finalizeUpload` reads the stored size (refusing an oversized object without downloading it), then
-the first 64 KiB: it detects the type from magic bytes, checks it is allowed and matches the declared
-type, reads image dimensions and checks SVGs whole. A failing object is deleted
-(`deleteOnFailure: false` keeps it); a sanitized SVG replaces the upload.
+`finalizeUpload` copies the upload to a server-only key and checks that copy, so the bytes checked
+are the bytes promoted, even if the client uploads again meanwhile: the stored size (an oversized
+object is refused without downloading it, and the size must match the bytes read), the type from
+magic bytes (allowed, and matching the declared type), image dimensions, and SVGs and text whole.
+Only then is `key` written (a sanitized SVG replaces the upload) and the upload deleted. For
+multipart uploads, start them on `quarantineKey(key)` too.
 
 ## Content validation
 
@@ -125,6 +130,8 @@ type, reads image dimensions and checks SVGs whole. A failing object is deleted
   allowed and returns the rest (`removed` lists what went). Malformed XML is always rejected. Serve
   SVGs as `image/svg+xml; charset=utf-8` and, from a shared domain, as `attachment`.
 - `validateUploadContent(bytes, policy, { declaredType?, size? })`: all of the above for a policy.
+  Bytes known only to be text are served as an inert type (`text/plain`, CSV, JSON, Markdown, RTF)
+  with `charset=utf-8`, never as XML, HTML or SVG. Serve uploads with `X-Content-Type-Options: nosniff`.
 
 ## Upload keys
 

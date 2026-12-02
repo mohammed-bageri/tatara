@@ -3,7 +3,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { describe, expect, it, vi } from "vitest";
 import { collect, listObjects, localStorage, type Storage } from "./index.ts";
-import { createUploadForm, finalizeUpload } from "./uploads.ts";
+import { createUploadForm, finalizeUpload, quarantineKey } from "./uploads.ts";
 
 const tmp = async () => localStorage(await mkdtemp(join(tmpdir(), "storage-")));
 const PNG = new Uint8Array([
@@ -71,8 +71,14 @@ describe("createUploadForm", () => {
 	it("signs the policy's size limit for an allowed type, and refuses other types", async () => {
 		const uploadForm = vi.fn(async () => ({ url: "u", fields: {}, expiresAt: new Date() }));
 		const store = { uploadForm } as unknown as Storage;
-		await createUploadForm(store, "k", { ...policy, minBytes: 10 }, { contentType: "image/png" });
-		expect(uploadForm).toHaveBeenCalledWith("k", {
+		const form = await createUploadForm(
+			store,
+			"k",
+			{ ...policy, minBytes: 10 },
+			{ contentType: "image/png" },
+		);
+		expect(form.uploadKey).toBe("_uploads/k");
+		expect(uploadForm).toHaveBeenCalledWith("_uploads/k", {
 			contentType: "image/png",
 			maxBytes: 100_000,
 			minBytes: 10,
@@ -87,9 +93,11 @@ describe("createUploadForm", () => {
 });
 
 describe("finalizeUpload", () => {
-	it("accepts a matching upload", async () => {
+	const q = (key: string) => quarantineKey(key);
+
+	it("promotes a matching upload from quarantine to its key", async () => {
 		const store = await tmp();
-		await store.put("u/a.png", PNG);
+		await store.put(q("u/a.png"), PNG);
 		expect(
 			await finalizeUpload(
 				store,
@@ -99,61 +107,117 @@ describe("finalizeUpload", () => {
 			),
 		).toMatchObject({
 			ok: true,
+			key: "u/a.png",
 			type: "image/png",
 			size: PNG.byteLength,
 			width: 9,
 		});
+		expect(await store.get("u/a.png")).toEqual(PNG);
+		// nothing is left in quarantine or in the server's own checking area
+		expect((await store.list()).map((o) => o.key)).toEqual(["u/a.png"]);
 	});
 
-	it("deletes an upload that is not what it claimed, unless told not to", async () => {
+	it("a form re-used after finalize cannot change the promoted file", async () => {
 		const store = await tmp();
-		await store.put("u/a.png", "<html><script>alert(1)</script></html>");
+		await store.put(q("u/a.png"), PNG);
+		expect(await finalizeUpload(store, "u/a.png", policy)).toMatchObject({ ok: true });
+		// the client still holds a valid form for the quarantine key and uploads again
+		await store.put(q("u/a.png"), "<html><script>alert(1)</script></html>");
+		expect(await store.get("u/a.png")).toEqual(PNG);
+		expect(await finalizeUpload(store, "u/a.png", policy)).toMatchObject({
+			ok: false,
+			code: "TYPE_NOT_ALLOWED",
+		});
+		expect(await store.get("u/a.png")).toEqual(PNG);
+	});
+
+	it("promotes the bytes it checked even when the upload is swapped mid-check", async () => {
+		const store = await tmp();
+		await store.put(q("u/a.png"), PNG);
+		const getStream = store.getStream.bind(store);
+		// the client overwrites its upload while the server reads the checked copy
+		vi.spyOn(store, "getStream").mockImplementation(async (key, range) => {
+			await store.put(q("u/a.png"), "<html><script>alert(1)</script></html>");
+			return getStream(key, range);
+		});
+		expect(await finalizeUpload(store, "u/a.png", policy)).toMatchObject({ ok: true });
+		expect(await store.get("u/a.png")).toEqual(PNG);
+	});
+
+	it("deletes an upload that is not what it claimed, unless told not to, and never writes the key", async () => {
+		const store = await tmp();
+		await store.put(q("u/a.png"), "<html><script>alert(1)</script></html>");
 		expect(
 			await finalizeUpload(store, "u/a.png", policy, {
 				declaredType: "image/png",
 				deleteOnFailure: false,
 			}),
-		).toMatchObject({ ok: false, code: "TYPE_NOT_ALLOWED" });
-		expect(await store.stat("u/a.png")).not.toBeNull();
+		).toMatchObject({
+			ok: false,
+			code: "TYPE_NOT_ALLOWED",
+		});
+		expect(await store.stat(q("u/a.png"))).not.toBeNull();
 		await finalizeUpload(store, "u/a.png", policy);
-		expect(await store.stat("u/a.png")).toBeNull();
+		expect(await store.list()).toEqual([]);
 	});
 
 	it("refuses an oversized object from its stored size alone", async () => {
 		const store = await tmp();
-		await store.put("big", new Uint8Array(2000));
+		await store.put(q("big"), new Uint8Array(2000));
 		const getStream = vi.spyOn(store, "getStream");
 		expect(await finalizeUpload(store, "big", { ...policy, maxBytes: 1000 })).toMatchObject({
 			code: "FILE_TOO_LARGE",
 		});
 		expect(getStream).not.toHaveBeenCalled();
-		expect(await store.stat("big")).toBeNull();
+		expect(await store.list()).toEqual([]);
 	});
 
-	it("reads a whole SVG past the sniffed head and stores the sanitized one", async () => {
+	it("fails when the size stored differs from the bytes read", async () => {
+		const store = await tmp();
+		await store.put(q("u/a.png"), PNG);
+		const stat = store.stat.bind(store);
+		vi.spyOn(store, "stat").mockImplementation(async (key) => {
+			const info = await stat(key);
+			return info && { ...info, size: info.size + 10 };
+		});
+		expect(await finalizeUpload(store, "u/a.png", policy)).toMatchObject({
+			ok: false,
+			code: "UPLOAD_CHANGED",
+		});
+		expect(await store.stat("u/a.png")).toBeNull();
+	});
+
+	it("reads a whole SVG past the sniffed head and promotes the sanitized one", async () => {
 		const store = await tmp();
 		const padding = "<g></g>".repeat(20_000);
+		const big = { ...policy, maxBytes: 1_000_000 };
 		await store.put(
-			"s.svg",
+			q("s.svg"),
 			`<svg xmlns="http://www.w3.org/2000/svg">${padding}<script>x</script></svg>`,
 		);
-		expect(
-			await finalizeUpload(
-				store,
-				"s.svg",
-				{ ...policy, maxBytes: 1_000_000 },
-				{ deleteOnFailure: false },
-			),
-		).toMatchObject({
+		expect(await finalizeUpload(store, "s.svg", big, { deleteOnFailure: false })).toMatchObject({
 			code: "SVG_UNSAFE",
 		});
-		const ok = await finalizeUpload(store, "s.svg", {
-			...policy,
-			maxBytes: 1_000_000,
-			svg: { sanitize: true },
-		});
+		const ok = await finalizeUpload(store, "s.svg", { ...big, svg: { sanitize: true } });
 		expect(ok).toMatchObject({ ok: true, contentType: "image/svg+xml; charset=utf-8" });
 		expect(text(await store.get("s.svg"))).not.toContain("script");
+	});
+
+	it("finds an <svg> root after a prolog longer than the sniffed head", async () => {
+		const store = await tmp();
+		const prolog = `<!--${"x".repeat(100_000)}-->`;
+		const textPolicy = { allowedTypes: ["text/plain", "image/svg+xml"], maxBytes: 1_000_000 };
+		await store.put(
+			q("t.txt"),
+			`${prolog}<svg xmlns="http://www.w3.org/2000/svg"><script>alert(1)</script></svg>`,
+		);
+		expect(
+			await finalizeUpload(store, "t.txt", textPolicy, { declaredType: "text/plain" }),
+		).toMatchObject({
+			ok: false,
+			code: "TYPE_MISMATCH",
+		});
+		expect(await store.stat("t.txt")).toBeNull();
 	});
 
 	it("is NOT_FOUND when nothing was uploaded", async () => {

@@ -581,9 +581,12 @@ const UTF16_32_BOMS = [
 	[0x00, 0x00, 0xfe, 0xff],
 ];
 
-/** True when the bytes (leniently decoded) have an `<svg>` root: meant as an SVG, safe or not. */
+/**
+ * True when the bytes (leniently decoded) have an `<svg>` root: meant as an SVG, safe or not.
+ * Give it the whole document: a long prolog can push the root past any prefix.
+ */
 export function looksLikeSvg(bytes: Uint8Array): boolean {
-	return rootElement(new TextDecoder("utf-8").decode(bytes.subarray(0, 4096))) === "svg";
+	return rootElement(new TextDecoder("utf-8").decode(bytes)) === "svg";
 }
 
 /**

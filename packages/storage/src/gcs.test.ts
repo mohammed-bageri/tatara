@@ -177,7 +177,7 @@ describe("gcsStorage uploads and paging", () => {
 
 	it("only accepts resumable session URLs on the GCS API host", async () => {
 		const store = gcsStorage({ client: signer, bucket: "b" });
-		await expect(store.partUrl("k", "http://169.254.169.254/latest")).rejects.toThrow(
+		await expect(store.partUrl("k", "http://169.254.169.254/latest", 1)).rejects.toThrow(
 			/Invalid GCS upload id/,
 		);
 		await expect(store.abortMultipartUpload("k", "not a url")).rejects.toThrow(
@@ -185,7 +185,7 @@ describe("gcsStorage uploads and paging", () => {
 		);
 		const session =
 			"https://storage.googleapis.com/upload/storage/v1/b/b/o?uploadType=resumable&upload_id=x";
-		expect(await store.partUrl("k", session)).toBe(session);
+		expect(await store.partUrl("k", session, 1)).toBe(session);
 	});
 
 	it("stats objects, null when missing", async () => {

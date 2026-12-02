@@ -116,18 +116,23 @@ export function detectFileType(bytes: Uint8Array, { complete = true } = {}): Det
 
 const baseType = (mime: string) => (mime.split(";")[0] ?? "").trim().toLowerCase();
 
+/**
+ * Text types no browser renders as a page or runs. Text detected only as "valid UTF-8" may be
+ * declared as one of these and nothing else: XML, XHTML, HTML and SVG can carry script.
+ */
+const INERT_TEXT: readonly string[] = [
+	"text/plain",
+	"text/csv",
+	"application/csv",
+	"application/json",
+	"text/markdown",
+	"application/rtf",
+	"text/rtf",
+];
+
 /** Declared types a detection also stands for: the bytes cannot tell these apart. */
 const SAME_BYTES: Record<string, readonly string[]> = {
-	"text/plain": [
-		"text/csv",
-		"application/csv",
-		"application/json",
-		"application/xml",
-		"text/xml",
-		"text/markdown",
-		"application/rtf",
-		"text/rtf",
-	],
+	"text/plain": INERT_TEXT,
 	"application/x-cfb": [
 		"application/msword",
 		"application/vnd.ms-excel",
@@ -259,7 +264,9 @@ const fail = (code: ContentErrorCode, error: string): ContentResult => ({ ok: fa
 /**
  * Checks an upload's bytes against a policy: size, the real type (from the bytes, never the
  * name), that it is allowed and matches what the client declared, image dimensions, and SVG
- * safety. `bytes` may be the start of the file, except for SVGs (pass all of it).
+ * safety. `bytes` may be the start of the file, except for text and SVGs (pass all of it).
+ * Text is served as an inert type (`text/plain`, CSV, JSON…) with `charset=utf-8`, never as
+ * XML or HTML; serve uploads with `X-Content-Type-Options: nosniff` where you can.
  */
 export function validateUploadContent(
 	bytes: Uint8Array,
@@ -281,17 +288,28 @@ export function validateUploadContent(
 		);
 	if (declaredType && !typeMatches(detected.mime, declaredType))
 		return fail("TYPE_MISMATCH", `The file was declared ${declaredType} but is ${detected.mime}`);
-	const chosen = baseType(declaredType ?? allowed);
+	// text and SVG are judged on the whole document: an <svg> root can follow a long prolog
+	if (
+		(detected.mime === "text/plain" || detected.mime === "image/svg+xml") &&
+		bytes.byteLength < size
+	)
+		throw new Error("validateUploadContent needs the whole file for text and SVG");
+	let chosen = baseType(declaredType ?? allowed);
+	let contentType = chosen;
+	if (detected.mime === "text/plain") {
+		// never pass a markup-capable type through for bytes only known to be text
+		if (!INERT_TEXT.includes(chosen)) chosen = "text/plain";
+		contentType = `${chosen}; charset=utf-8`;
+	}
 	const ok = {
 		ok: true as const,
 		type: chosen,
-		contentType: chosen,
+		contentType,
 		extension: detected.extension,
 		size,
 	};
 
 	if (detected.mime === "image/svg+xml") {
-		if (bytes.byteLength < size) throw new Error("validateUploadContent needs a whole SVG");
 		const svg = validateSvg(bytes, policy.svg);
 		if (!svg.ok) return fail("SVG_UNSAFE", `Unsafe SVG: ${svg.reason}`);
 		const dims = svg.width && svg.height ? { width: svg.width, height: svg.height } : {};
