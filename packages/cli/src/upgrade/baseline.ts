@@ -5,14 +5,17 @@ import { homedir, tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { x } from "tinyexec";
 import { cliVersion } from "../paths.ts";
+import { biomeEntry, runBiome } from "../project/biome.ts";
 import type { Project, ProjectConfig } from "../project/config.ts";
-import { hashContent, hashTrackedFiles } from "../project/hashes.ts";
+import { hashContent, hashGeneratedFiles } from "../project/hashes.ts";
 
 export type FileHashes = Record<string, string>;
 
 export interface Baseline {
 	/** True when `content` is what tatara generated for `path` (recorded, or in a released template). */
 	isUnchanged(path: string, content: string): Promise<boolean>;
+	/** Why some comparisons could not be made (e.g. offline); those files counted as changed. */
+	problems?(): string[];
 }
 
 export interface BaselineDeps {
@@ -21,19 +24,37 @@ export interface BaselineDeps {
 	cliVersion: string;
 }
 
-const CACHE_DIR = join(
-	process.env.XDG_CACHE_HOME ?? join(homedir(), ".cache"),
-	"tatara",
-	"baselines",
-);
+const defaultCacheDir = () =>
+	join(process.env.XDG_CACHE_HOME ?? join(homedir(), ".cache"), "tatara", "baselines");
 
-/** `major.minor.patch` comparison; prereleases are not considered. */
+function parseVersion(v: string): { core: number[]; pre: string[] } {
+	const [main = "", ...rest] = (v.replace(/^v/, "").split("+")[0] ?? "").split("-");
+	const pre = rest.join("-");
+	return {
+		core: main.split(".").map((n) => Number.parseInt(n, 10) || 0),
+		pre: pre ? pre.split(".") : [],
+	};
+}
+
+/** Semver precedence: `1.0.0-alpha < 1.0.0-alpha.1 < 1.0.0-beta < 1.0.0`; build metadata ignored. */
 export function compareVersions(a: string, b: string): number {
-	const pa = a.split(".").map(Number);
-	const pb = b.split(".").map(Number);
+	const pa = parseVersion(a);
+	const pb = parseVersion(b);
 	for (let i = 0; i < 3; i++) {
-		const d = (pa[i] ?? 0) - (pb[i] ?? 0);
+		const d = (pa.core[i] ?? 0) - (pb.core[i] ?? 0);
 		if (d !== 0) return d;
+	}
+	if (pa.pre.length === 0 || pb.pre.length === 0) return pb.pre.length - pa.pre.length;
+	for (let i = 0; i < Math.max(pa.pre.length, pb.pre.length); i++) {
+		const x = pa.pre[i];
+		const y = pb.pre[i];
+		if (x === undefined) return -1;
+		if (y === undefined) return 1;
+		const nx = /^\d+$/.test(x);
+		const ny = /^\d+$/.test(y);
+		if (nx && ny && Number(x) !== Number(y)) return Number(x) - Number(y);
+		if (nx !== ny) return nx ? -1 : 1;
+		if (x !== y) return x < y ? -1 : 1;
 	}
 	return 0;
 }
@@ -106,7 +127,7 @@ function digest(text: string): string {
 }
 
 /**
- * Hashes of the tracked files `@tatara/cli@<version>` generates for `config`. With `formatWith`
+ * Hashes of the files `@tatara/cli@<version>` generates for `config`. With `formatWith`
  * (an app root), files are first formatted with that app's Biome and biome.json, so formatting
  * differences don't count as changes. Cached on disk.
  */
@@ -124,52 +145,67 @@ export function baselineCacheKey(
 ): string {
 	const inputs = JSON.stringify({ name: config.name, flags: newFlags(config) });
 	const format = biome ? `-fmt-${digest(`${biome.version}\n${biome.config}`)}` : "";
-	return `${version}-${digest(inputs)}${format}`;
+	// v2: every generated file is hashed, not only src/core and src/apps
+	return `v2-${version}-${digest(inputs)}${format}`;
 }
 
 async function appBiome(appRoot: string): Promise<BiomeFormatter | undefined> {
 	const configFile = join(appRoot, "biome.json");
 	const pkgFile = join(appRoot, "node_modules", "@biomejs", "biome", "package.json");
-	if (!existsSync(configFile) || !existsSync(pkgFile)) return undefined;
+	if (!existsSync(configFile) || !biomeEntry(appRoot)) return undefined;
 	const { version } = JSON.parse(await readFile(pkgFile, "utf8")) as { version: string };
 	return { config: await readFile(configFile, "utf8"), version };
 }
 
 /**
- * Hashes of the tracked files `@tatara/cli@<version>` generates for `config`. With `formatWith`
+ * Hashes of the files `@tatara/cli@<version>` generates for `config`. With `formatWith`
  * (an app root with Biome installed), files are first formatted with that app's Biome and
  * biome.json, so formatting differences don't count as changes. Cached on disk.
  */
 export async function releaseBaseline(
 	version: string,
 	config: ProjectConfig,
-	opts: { formatWith?: string } = {},
+	opts: {
+		formatWith?: string;
+		/** renders the release into a folder (default: `npx @tatara/cli@<version> new`) */
+		render?: typeof renderRelease;
+		cacheDir?: string;
+	} = {},
 ): Promise<FileHashes> {
+	const cacheDir = opts.cacheDir ?? defaultCacheDir();
 	const biome = opts.formatWith ? await appBiome(opts.formatWith) : undefined;
-	const cacheFile = join(CACHE_DIR, `${baselineCacheKey(version, config, biome)}.json`);
+	const cacheFile = join(cacheDir, `${baselineCacheKey(version, config, biome)}.json`);
 	if (existsSync(cacheFile)) return JSON.parse(await readFile(cacheFile, "utf8")) as FileHashes;
 
-	const dir = await renderRelease(version, config);
+	const dir = await (opts.render ?? renderRelease)(version, config);
 	if (biome && opts.formatWith) {
 		await cp(join(opts.formatWith, "biome.json"), join(dir, "biome.json"));
-		const bin = join(opts.formatWith, "node_modules", ".bin", "biome");
-		const res = await x(bin, ["check", "--write", "."], {
-			throwOnError: false,
-			nodeOptions: { cwd: dir },
-		});
+		const res = await runBiome(opts.formatWith, ["check", "--write", "."], dir);
 		// exit 1 can mean lint findings Biome won't fix; only a missing or crashing Biome is fatal
-		if (res.exitCode !== 0 && res.exitCode !== 1) {
+		if (!res || (res.exitCode !== 0 && res.exitCode !== 1)) {
 			throw new Error(
-				`could not format the ${version} baseline with the app's Biome: ${res.stderr.slice(-300)}`,
+				`could not format the ${version} baseline with the app's Biome: ${res?.stderr.slice(-300) ?? "not installed"}`,
 			);
 		}
 	}
-	const hashes = await hashTrackedFiles(dir);
-	mkdirSync(CACHE_DIR, { recursive: true });
+	const hashes = await hashGeneratedFiles(dir);
+	mkdirSync(cacheDir, { recursive: true });
 	await writeFile(cacheFile, JSON.stringify(hashes));
 	return hashes;
 }
 
+/** Releases rendered at once when the first candidates don't match. */
+const CONCURRENCY = 4;
+
+const firstLine = (error: unknown) =>
+	String((error as Error)?.message ?? error).split("\n")[0] ?? "";
+
+/**
+ * Recorded hashes first; then the release the app was last generated with; then every other
+ * release between the app's version and this CLI's, newest first, a few at a time and only until
+ * one matches. A release that can't be rendered (offline, or options it doesn't support) matches
+ * nothing, so the file counts as changed and is kept.
+ */
 export function createBaseline(project: Project, deps?: Partial<BaselineDeps>): Baseline {
 	const resolved: BaselineDeps = {
 		releasedVersions,
@@ -179,27 +215,67 @@ export function createBaseline(project: Project, deps?: Partial<BaselineDeps>): 
 		...deps,
 	};
 	const recorded = project.config.generated?.files ?? {};
-	let releases: Promise<FileHashes[]> | undefined;
+	const from = project.config.version;
+	const first = [...new Set([project.config.generated?.cli ?? from, from])];
+	const loaded = new Map<string, Promise<FileHashes>>();
+	const failed = new Map<string, string>();
+	let listed: Promise<string[]> | undefined;
+	let listError: string | undefined;
 
-	async function loadReleases(): Promise<FileHashes[]> {
-		const from = project.config.version;
-		const versions = (await resolved.releasedVersions()).filter(
-			(v) => compareVersions(v, from) >= 0 && compareVersions(v, resolved.cliVersion) <= 0,
-		);
-		const out: FileHashes[] = [];
-		for (const v of versions) {
-			// an older CLI may not support today's options (e.g. a newer auth method); skip it
-			out.push(await resolved.releaseBaseline(v, project.config).catch(() => ({})));
+	const load = (version: string) => {
+		let hashes = loaded.get(version);
+		if (!hashes) {
+			hashes = resolved.releaseBaseline(version, project.config).catch((error: unknown) => {
+				failed.set(version, firstLine(error));
+				return {};
+			});
+			loaded.set(version, hashes);
 		}
-		return out;
-	}
+		return hashes;
+	};
+	const others = () => {
+		listed ??= resolved.releasedVersions().then(
+			(all) =>
+				all
+					.filter(
+						(v) =>
+							!first.includes(v) &&
+							compareVersions(v, from) >= 0 &&
+							compareVersions(v, resolved.cliVersion) <= 0,
+					)
+					.sort((a, b) => compareVersions(b, a)),
+			(error: unknown) => {
+				listError = firstLine(error);
+				return [];
+			},
+		);
+		return listed;
+	};
+	const matches = async (versions: string[], path: string, hash: string) =>
+		(await Promise.all(versions.map(load))).some((files) => files[path] === hash);
 
 	return {
 		async isUnchanged(path, content) {
 			const hash = hashContent(content);
 			if (recorded[path] === hash) return true;
-			releases ??= loadReleases();
-			return (await releases).some((files) => files[path] === hash);
+			if (await matches(first, path, hash)) return true;
+			const rest = await others();
+			for (let i = 0; i < rest.length; i += CONCURRENCY) {
+				if (await matches(rest.slice(i, i + CONCURRENCY), path, hash)) return true;
+			}
+			return false;
+		},
+		problems() {
+			const out: string[] = [];
+			if (listError)
+				out.push(
+					`Could not list tatara releases (${listError}): files not recorded in tatara.json counted as changed.`,
+				);
+			if (failed.size > 0)
+				out.push(
+					`Could not render tatara ${[...failed.keys()].join(", ")} to compare against (${[...failed.values()][0]}): files matching only those counted as changed.`,
+				);
+			return out;
 		},
 	};
 }

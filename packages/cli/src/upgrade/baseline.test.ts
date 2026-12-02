@@ -7,6 +7,7 @@ import type { Project, ProjectConfig } from "../project/config.ts";
 import { hashContent } from "../project/hashes.ts";
 import {
 	baselineCacheKey,
+	compareVersions,
 	createBaseline,
 	type FileHashes,
 	releaseBaseline,
@@ -126,4 +127,98 @@ describe("releaseBaseline", () => {
 		},
 		180_000,
 	);
+});
+
+describe("compareVersions", () => {
+	it("orders releases and prereleases like semver", () => {
+		const sorted = [
+			"0.24.0",
+			"0.24.0-beta.2",
+			"0.9.1",
+			"0.24.0-alpha",
+			"0.24.0-beta.11",
+			"0.24.0-alpha.1",
+			"0.10.0",
+		].sort(compareVersions);
+		expect(sorted).toEqual([
+			"0.9.1",
+			"0.10.0",
+			"0.24.0-alpha",
+			"0.24.0-alpha.1",
+			"0.24.0-beta.2",
+			"0.24.0-beta.11",
+			"0.24.0",
+		]);
+	});
+
+	it("never returns NaN", () => {
+		expect(compareVersions("0.0.0-stage", "0.21.0")).toBeLessThan(0);
+		expect(compareVersions("0.25.0-next.0", "0.24.0")).toBeGreaterThan(0);
+		expect(compareVersions("1.0.0+build.5", "1.0.0")).toBe(0);
+	});
+});
+
+describe("createBaseline without the network", () => {
+	it("tries the release the app was generated with first, and stops when it matches", async () => {
+		const seen: string[] = [];
+		const listed = vi.fn(async () => ["0.1.1", "0.1.2", "0.1.3"]);
+		const baseline = createBaseline(
+			project({ version: "0.1.2", generated: { cli: "0.1.2", files: {} } }),
+			{
+				releasedVersions: listed,
+				releaseBaseline: async (version) => {
+					seen.push(version);
+					return { "src/core/a.ts": hashContent("x\n") };
+				},
+				cliVersion: "0.1.3",
+			},
+		);
+		expect(await baseline.isUnchanged("src/core/a.ts", "x\n")).toBe(true);
+		expect(seen).toEqual(["0.1.2"]);
+		expect(listed).not.toHaveBeenCalled();
+	});
+
+	it("renders at most a few releases at once", async () => {
+		let active = 0;
+		let peak = 0;
+		const versions = Array.from({ length: 12 }, (_, i) => `0.${i + 1}.0`);
+		const baseline = createBaseline(project({ version: "0.1.0" }), {
+			releasedVersions: async () => versions,
+			releaseBaseline: async () => {
+				active++;
+				peak = Math.max(peak, active);
+				await new Promise((r) => setTimeout(r, 5));
+				active--;
+				return {};
+			},
+			cliVersion: "0.12.0",
+		});
+		expect(await baseline.isUnchanged("src/core/a.ts", "x")).toBe(false);
+		expect(peak).toBeGreaterThan(1);
+		expect(peak).toBeLessThanOrEqual(4);
+	});
+
+	it("treats every file as changed when offline, and says why instead of throwing", async () => {
+		const baseline = createBaseline(project({ generated: { cli: "0.1.1", files: {} } }), {
+			releasedVersions: async () => {
+				throw new Error("fetch failed");
+			},
+			releaseBaseline: async () => {
+				throw new Error("npx: network unreachable");
+			},
+			cliVersion: "0.1.3",
+		});
+		expect(await baseline.isUnchanged("src/core/a.ts", "x")).toBe(false);
+		const problems = (baseline.problems?.() ?? []).join("\n");
+		expect(problems).toContain("fetch failed");
+		expect(problems).toContain("0.1.1");
+	});
+
+	it("matches a CRLF checkout of a generated file", async () => {
+		const baseline = createBaseline(
+			project({ generated: { cli: "0.1.1", files: { "src/core/a.ts": hashContent("a\nb\n") } } }),
+			{ releasedVersions: async () => [], releaseBaseline: async () => ({}), cliVersion: "0.1.1" },
+		);
+		expect(await baseline.isUnchanged("src/core/a.ts", "a\r\nb\r\n")).toBe(true);
+	});
 });

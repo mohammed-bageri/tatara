@@ -9,7 +9,7 @@ import { createServer } from "node:http";
 import type { AddressInfo } from "node:net";
 import { join, resolve } from "node:path";
 import { parseEnv } from "node:util";
-import { hashTrackedFiles } from "../packages/cli/src/project/hashes.ts";
+import { hashGeneratedFiles } from "../packages/cli/src/project/hashes.ts";
 import { packCli, packLibraries, run } from "./lib.ts";
 import { SCENARIOS, type Scenario } from "./scenarios.ts";
 
@@ -740,7 +740,7 @@ async function runScenario(
 				}
 			).generated?.files;
 			if (!recorded) throw new Error("tatara.json has no generated.files");
-			const actual = await hashTrackedFiles(dir);
+			const actual = await hashGeneratedFiles(dir);
 			const paths = [...new Set([...Object.keys(recorded), ...Object.keys(actual)])].sort();
 			const differs = paths.find((p) => recorded[p] !== actual[p]);
 			if (differs) throw new Error(`generated.files does not match ${differs} on disk`);
