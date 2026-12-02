@@ -12,6 +12,7 @@ import { env } from "#core/config/env";
 import { enqueue } from "#core/jobs/index";
 import { logger } from "#core/logging/logger";
 import { notifications } from "#generated/notifications";
+import { notificationPreferences } from "#modules/notifications/services/preferences";
 import { notificationStore } from "#modules/notifications/services/store";
 import { translate } from "#modules/notifications/services/translate";
 import { auth } from "#modules/users/services/auth";
@@ -35,9 +36,10 @@ function push(): PushSender {
 
 /**
  * `notify({ orgId, to, notification, data })`: stores the inbox entry and sends each channel through
- * jobs. Notifications are `notifications/*.ts` in any module (`defineNotification`).
+ * jobs. Notifications are `notifications/*.ts` in any module (`defineNotification`). `release()`
+ * (schedules/release.ts) sends what quiet hours and digests held.
  */
-export const { notify, consumers } = createNotifier<NotificationsOf<typeof notifications>>({
+export const { notify, consumers, release } = createNotifier<NotificationsOf<typeof notifications>>({
 	notifications,
 	store: notificationStore,
 	enqueue: enqueue as never,
@@ -53,9 +55,11 @@ export const { notify, consumers } = createNotifier<NotificationsOf<typeof notif
 			? { email: user.email ?? null, phone: user.phoneNumber ?? null, language: user.language ?? null }
 			: null;
 	},
-	// who gets what is yours to decide: preferences, quiet hours… ({ userId, notification, channel,
-	// data }); false skips that channel for that user
+	// your own rule, asked before the user's preferences ({ userId, notification, channel, data }):
+	// false skips that channel for that user (an unverified phone, a muted thread…)
 	allow: () => true,
+	// category switches, quiet hours and digests, from services/preferences.ts
+	preferences: notificationPreferences,
 	// a channel is at most once unless listed here: "at-least-once" resends after a crash, with the
 	// same idempotency key (passed to each sender), e.g. { email: "at-least-once" }
 	delivery: {},
