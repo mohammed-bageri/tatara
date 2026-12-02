@@ -85,7 +85,7 @@ export function createTemporal(
 	function client(): Promise<Client> {
 		pending ??= connect(connectionOptions(config)).then(
 			(connection) => {
-				onShutdown("temporal client", () => connection.close());
+				onShutdown("temporal client", () => connection.close(), { phase: "close" });
 				return new Client({ connection, namespace: config.namespace });
 			},
 			(error: unknown) => {
