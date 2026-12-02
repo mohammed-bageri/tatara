@@ -179,6 +179,38 @@ describe("idempotency", () => {
 		expect(calls()).toBe(2);
 	});
 
+	it("keeps callers apart even when scope and key contain ':'", async () => {
+		const { post, calls } = setup();
+		expect((await post({ qty: 1 }, "b:c", "a")).status).toBe(201);
+		const other = await post({ qty: 1 }, "c", "a:b");
+		expect(other.status).toBe(201);
+		expect(other.headers.get("idempotent-replayed")).toBeNull();
+		expect(calls()).toBe(2);
+	});
+
+	it("does not keep responses over maxBodyBytes or event streams, and releases their keys", async () => {
+		const store = memoryIdempotencyStore();
+		let calls = 0;
+		const a = app();
+		a.use("*", idempotency({ store, scope: () => "u1", maxBodyBytes: 64 }));
+		a.post("/big", (c) => {
+			calls++;
+			return c.text("x".repeat(10_000));
+		});
+		a.post("/sse", (c) => {
+			calls++;
+			return c.body("data: hi\n\n", 200, { "content-type": "text/event-stream" });
+		});
+		const send = (path: string) =>
+			a.request(path, { method: "POST", headers: { "idempotency-key": "k" } });
+		const big = await send("/big");
+		expect((await big.text()).length).toBe(10_000);
+		expect((await send("/big")).headers.get("idempotent-replayed")).toBeNull();
+		expect((await send("/sse")).status).toBe(200);
+		expect((await send("/sse")).headers.get("idempotent-replayed")).toBeNull();
+		expect(calls).toBe(4);
+	});
+
 	it("keys expire after ttlMs", async () => {
 		vi.useFakeTimers({ toFake: ["Date"] });
 		try {

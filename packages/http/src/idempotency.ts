@@ -109,7 +109,10 @@ export function idempotency(options: IdempotencyOptions): MiddlewareHandler {
 		const who = await options.scope(c);
 		if (!who) return next();
 		const log = c.get("logger") as CoreLogger | undefined;
-		const storeKey = `${name}:${who}:${key}`;
+		// hashed as a JSON tuple: parts may contain ":", so plain joining could let callers' keys meet
+		const storeKey = `${name}:${createHash("sha256")
+			.update(JSON.stringify([name, who, key]))
+			.digest("base64url")}`;
 		const fingerprint = await fingerprintOf(c);
 
 		let claimed: boolean;
@@ -135,8 +138,8 @@ export function idempotency(options: IdempotencyOptions): MiddlewareHandler {
 		}
 		try {
 			const res = c.res;
-			const body = res.status < 500 ? new Uint8Array(await res.clone().arrayBuffer()) : undefined;
-			if (body === undefined || body.byteLength > maxBodyBytes) {
+			const body = res.status < 500 ? await boundedBody(res, maxBodyBytes) : undefined;
+			if (body === undefined) {
 				await options.store.del(storeKey);
 				return;
 			}
@@ -154,6 +157,34 @@ export function idempotency(options: IdempotencyOptions): MiddlewareHandler {
 			await options.store.del(storeKey).catch(() => undefined);
 		}
 	});
+}
+
+/**
+ * The response body when it fits in `max` bytes; undefined for larger ones (reading stops at the
+ * cap) and for event streams, which never end on their own.
+ */
+async function boundedBody(res: Response, max: number): Promise<Uint8Array | undefined> {
+	if (res.headers.get("content-type")?.toLowerCase().startsWith("text/event-stream"))
+		return undefined;
+	const declared = Number(res.headers.get("content-length"));
+	if (Number.isFinite(declared) && declared > max) return undefined;
+	if (!res.body) return new Uint8Array();
+	const reader = res.clone().body?.getReader();
+	if (!reader) return new Uint8Array();
+	const chunks: Uint8Array[] = [];
+	let size = 0;
+	for (;;) {
+		const { done, value } = await reader.read();
+		if (done) break;
+		size += value.byteLength;
+		if (size > max) {
+			// not awaited: a tee branch's cancel settles only once the response's own branch is read too
+			reader.cancel().catch(() => undefined);
+			return undefined;
+		}
+		chunks.push(value);
+	}
+	return Buffer.concat(chunks);
 }
 
 /** True when this request holds the key now; throws when the stored record is another request's. */
