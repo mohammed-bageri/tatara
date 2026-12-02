@@ -46,6 +46,7 @@ export function validateOptions(input: AppOptions): AppOptions {
 	for (const addon of options.addons) {
 		if (
 			(addon === "authz" ||
+				addon === "entitlements" ||
 				addon === "admin" ||
 				addon === "notifications" ||
 				addon === "realtime") &&
@@ -53,7 +54,7 @@ export function validateOptions(input: AppOptions): AppOptions {
 		) {
 			throw new OptionsError(`The ${addon} add-on needs an auth provider.`);
 		}
-		if ((addon === "authz" || addon === "notifications") && !hasDb) {
+		if ((addon === "authz" || addon === "entitlements" || addon === "notifications") && !hasDb) {
 			throw new OptionsError(`The ${addon} add-on needs a database.`);
 		}
 		if (addon === "events" && (options.database !== "postgres" || options.orm !== "drizzle")) {

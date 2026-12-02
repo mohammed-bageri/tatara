@@ -1,9 +1,12 @@
+import type { RegistryKind } from "../project/config.ts";
+
 export type Orm = "drizzle" | "prisma";
 export type Database = "postgres" | "mysql";
 export type AuthProvider = "better-auth" | "none";
 export type AuthMethod = "email-otp" | "phone-otp" | "password" | "keycloak" | "orgs";
 export type Addon =
 	| "authz"
+	| "entitlements"
 	| "jobs"
 	| "temporal"
 	| "events"
@@ -97,6 +100,8 @@ export interface Feature {
 	/** markdown appended to AGENTS.md */
 	agents?: string;
 	variants?: FeatureVariant[];
+	/** tatara.json `registries` the feature declares, so `tatara sync` discovers its module files */
+	registries?: RegistryKind[];
 	/** template directory under templates/features; defaults to id */
 	templateDir?: string;
 }

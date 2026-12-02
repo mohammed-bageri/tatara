@@ -4,6 +4,7 @@ import {
 	authz,
 	cache,
 	email,
+	entitlements,
 	events,
 	i18n,
 	jobs,
@@ -56,6 +57,7 @@ export const FEATURES: Record<string, Feature> = Object.fromEntries(
 		email,
 		i18n,
 		ai,
+		entitlements,
 		// last: its start scripts replace the others'
 		observability,
 	].map((f) => [f.id, f]),

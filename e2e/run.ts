@@ -330,6 +330,48 @@ async function smoke(s: Scenario, dir: string, logDir: string): Promise<string[]
 			notes.push("authz");
 		}
 
+		if (s.addons.includes("entitlements") && crudToken) {
+			const orgId = orgHeader["x-org-id"] ?? "default";
+			const premium = async () =>
+				(await fetch(`${base}/api/premium-greetings`, { headers: auth(crudToken) })).status;
+			const override = async (enabled: boolean) => {
+				const res = await run(
+					"node",
+					[
+						"--env-file=.env",
+						"dist/apps/cli/index.mjs",
+						"entitlements:override",
+						"--org",
+						orgId,
+						"--key",
+						"premium_greetings",
+						"--enabled",
+						String(enabled),
+					],
+					{ cwd: dir },
+				);
+				expect(res.code === 0, `entitlements:override: ${res.out.slice(-300)}`);
+			};
+			// only a shared cache carries the CLI's invalidation into the running API at once
+			const shared = s.addons.includes("cache");
+			if (shared) expect((await premium()) === 403, "premium-greetings served without the feature");
+			await override(true);
+			const granted = await premium();
+			expect(granted === 200, `premium-greetings after the override: ${granted}`);
+			const me = await json(
+				await fetch(`${base}/api/entitlements/me`, { headers: auth(crudToken) }),
+			);
+			expect(
+				(me.data as { features?: string[] } | undefined)?.features?.includes("premium_greetings"),
+				`entitlements/me: ${JSON.stringify(me)}`,
+			);
+			if (shared) {
+				await override(false);
+				expect((await premium()) === 403, "a revoke from the CLI did not reach the API");
+			}
+			notes.push("entitlements");
+		}
+
 		if (s.database !== "none") {
 			if (user)
 				expect(
@@ -402,6 +444,12 @@ async function smoke(s: Scenario, dir: string, logDir: string): Promise<string[]
 				headers: { authorization: `Bearer ${staffToken}` },
 			});
 			expect(res.status === 200, `admin with a staff token: ${res.status}`);
+			if (s.addons.includes("entitlements")) {
+				const plans = await fetch(`${adminBase}/api/entitlements/plans`, {
+					headers: { authorization: `Bearer ${staffToken}` },
+				});
+				expect(plans.status === 200, `admin entitlements/plans: ${plans.status}`);
+			}
 			notes.push("admin");
 		}
 

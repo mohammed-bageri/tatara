@@ -315,6 +315,8 @@ export async function renderApp(
 		addons: options.addons,
 		packageManager: options.packageManager,
 	};
+	const registries = features.flatMap((f) => f.registries ?? []);
+	if (registries.length > 0) config.registries = registries;
 	files.set("tatara.json", `${JSON.stringify(config, null, "\t")}\n`);
 	return files;
 }

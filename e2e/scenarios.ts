@@ -6,6 +6,7 @@ export interface Scenario {
 	authMethods?: ("email-otp" | "phone-otp" | "password" | "keycloak" | "orgs")[];
 	addons: (
 		| "authz"
+		| "entitlements"
 		| "jobs"
 		| "temporal"
 		| "events"
@@ -178,6 +179,32 @@ export const SCENARIOS: Scenario[] = [
 		authMethods: ["keycloak"],
 		addons: ["authz"],
 		pm: "bun",
+	}),
+	// entitlements: organizations, the admin app's routes and a shared cache (Redis)
+	scenario("dz-pg-entitlements", {
+		orm: "drizzle",
+		database: "postgres",
+		auth: "better-auth",
+		authMethods: ["password", "orgs"],
+		addons: ["authz", "admin", "cache", "entitlements"],
+		pm: "pnpm",
+	}),
+	// one tenant, in-process cache
+	scenario("dz-my-entitlements", {
+		orm: "drizzle",
+		database: "mysql",
+		auth: "better-auth",
+		authMethods: ["email-otp"],
+		addons: ["entitlements"],
+		pm: "pnpm",
+	}),
+	scenario("pr-pg-entitlements", {
+		orm: "prisma",
+		database: "postgres",
+		auth: "better-auth",
+		authMethods: ["password", "orgs"],
+		addons: ["authz", "admin", "entitlements"],
+		pm: "pnpm",
 	}),
 	// Keycloak tokens next to password sign-in, with organizations recorded from the token
 	scenario("ba-password-keycloak-orgs", {

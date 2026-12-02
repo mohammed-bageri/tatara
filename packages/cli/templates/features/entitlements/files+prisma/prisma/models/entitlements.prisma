@@ -1,0 +1,33 @@
+// Entitlement tables: plan grants, org plans and per-org overrides. limitValue null = unlimited.
+
+model EntitlementPlanGrant {
+  plan       String  @db.VarChar(64)
+  key        String  @db.VarChar(96)
+  enabled    Boolean @default(true)
+  limitValue Int?    @map("limit_value")
+
+  @@id([plan, key])
+  @@map("entitlement_plan_grants")
+}
+
+model EntitlementOrgPlan {
+  orgId     String   @id @map("org_id") @db.VarChar(255)
+  plan      String   @db.VarChar(64)
+  updatedAt DateTime @default(now()) @updatedAt @map("updated_at")
+
+  @@map("entitlement_org_plans")
+}
+
+model EntitlementOverride {
+  orgId      String    @map("org_id") @db.VarChar(255)
+  key        String    @db.VarChar(96)
+  enabled    Boolean   @default(true)
+  limitValue Int?      @map("limit_value")
+  note       String?   @db.Text
+  expiresAt  DateTime? @map("expires_at")
+  createdAt  DateTime  @default(now()) @map("created_at")
+  updatedAt  DateTime  @default(now()) @updatedAt @map("updated_at")
+
+  @@id([orgId, key])
+  @@map("entitlement_overrides")
+}
