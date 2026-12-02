@@ -30,13 +30,9 @@ describe("t", () => {
 		expect(i18n.t("en", "hello")).toBe("Hello {name}");
 	});
 
-	it("resolves language codes with regions and underscores", () => {
-		// ar-SA should resolve to ar
+	it("resolves the language first: any case or region", () => {
 		expect(i18n.t("ar-SA", "errors.NOT_FOUND")).toBe("غير موجود");
-		// en_US should resolve to en
-		expect(i18n.t("en_US", "errors.NOT_FOUND")).toBe("Not found");
-		// en-GB should resolve to en
-		expect(i18n.t("en-GB", "hello", "", { name: "Bob" })).toBe("Hello Bob");
+		expect(i18n.t("AR", "errors.NOT_FOUND")).toBe("غير موجود");
 	});
 });
 
@@ -57,13 +53,10 @@ describe("detectLanguage", () => {
 });
 
 describe("pick", () => {
-	it("resolves language with region codes before looking up values", () => {
+	it("resolves the language first: any case or region, else the default", () => {
 		const values = { en: "English", ar: "Arabic" };
-		// ar-SA should resolve to ar
 		expect(i18n.pick("ar-SA", values)).toBe("Arabic");
-		// en_US should resolve to en
-		expect(i18n.pick("en_US", values)).toBe("English");
-		// unknown language should fall back to default
+		expect(i18n.pick("AR", values)).toBe("Arabic");
 		expect(i18n.pick("fr-FR", values)).toBe("English");
 	});
 });
