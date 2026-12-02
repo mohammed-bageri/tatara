@@ -352,6 +352,10 @@ export async function removeAddons(
 	const ejected = report.removed.filter((a) => config.ejected?.[a]);
 	if (ejected.length > 0)
 		report.notes.push(`src/ejected/${ejected.join(", src/ejected/")} stays: delete it by hand.`);
+	if (report.services.length > 0)
+		report.notes.push(
+			"Stop the removed services' containers: `docker compose up -d --remove-orphans`.",
+		);
 	if (report.manual.length > 0)
 		report.notes.push(
 			"Those files are yours: take out the add-on's code by hand (compare with a newly generated app without it).",
