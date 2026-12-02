@@ -335,7 +335,7 @@ async function smoke(s: Scenario, dir: string, logDir: string): Promise<string[]
 			const role = await fetch(`${base}/api/authorization/roles`, {
 				method: "POST",
 				headers: auth(crudToken),
-				body: JSON.stringify({ key: "e2e-audited", name: "Audited", grants: [] }),
+				body: JSON.stringify({ key: "e2e_audited", name: "Audited", grants: [] }),
 			});
 			expect(role.status === 201, `create role: ${role.status}`);
 			const log = await json(
