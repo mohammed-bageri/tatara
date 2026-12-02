@@ -22,6 +22,11 @@ export interface Scenario {
 	pm: "pnpm" | "npm" | "bun";
 	/** after the other steps: `tatara eject <eject> --with-dependents`, then install and verify */
 	eject?: string;
+	/**
+	 * Create the app with this published @tatara/cli (npx, packages from npm), then
+	 * `tatara upgrade` it with the packed CLI and verify. Upgrade scenarios stop there.
+	 */
+	from?: string;
 	flags: string[];
 }
 
@@ -188,4 +193,16 @@ export const SCENARIOS: Scenario[] = [
 		addons: ["authz", "admin"],
 		pm: "pnpm",
 	}),
+	// apps made by released CLIs, upgraded to this one
+	...(["0.15.2", "0.21.0"] as const).map((from) =>
+		scenario(`upgrade-from-${from.replaceAll(".", "-")}`, {
+			orm: "drizzle",
+			database: "postgres",
+			auth: "better-auth",
+			authMethods: ["password", "orgs"],
+			addons: ["authz", "jobs", "notifications", "email"],
+			pm: "pnpm",
+			from,
+		}),
+	),
 ];

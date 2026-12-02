@@ -1,0 +1,189 @@
+{
+	"$schema": "https://json-schema.org/draft/2020-12/schema",
+	"$id": "https://unpkg.com/@tatara/cli/schema.json",
+	"title": "tatara.json",
+	"description": "What a tatara app was created with; read by the tatara CLI's generators.",
+	"type": "object",
+	"required": [
+		"version",
+		"name",
+		"orm",
+		"database",
+		"auth",
+		"authMethods",
+		"addons",
+		"packageManager"
+	],
+	"properties": {
+		"$schema": {
+			"type": "string"
+		},
+		"version": {
+			"type": "string",
+			"description": "tatara version the app was created with"
+		},
+		"name": {
+			"type": "string",
+			"pattern": "^[a-z][a-z0-9-]*$"
+		},
+		"orm": {
+			"enum": ["drizzle", "prisma", "none"]
+		},
+		"database": {
+			"enum": ["postgres", "mysql", "none"]
+		},
+		"auth": {
+			"enum": ["better-auth", "none"]
+		},
+		"authMethods": {
+			"type": "array",
+			"items": {
+				"enum": ["email-otp", "phone-otp", "password", "keycloak", "orgs"]
+			},
+			"uniqueItems": true
+		},
+		"addons": {
+			"type": "array",
+			"items": {
+				"enum": [
+					"authz",
+					"jobs",
+					"events",
+					"cache",
+					"notifications",
+					"realtime",
+					"observability",
+					"admin",
+					"storage",
+					"email",
+					"i18n",
+					"ai"
+				]
+			},
+			"uniqueItems": true
+		},
+		"packageManager": {
+			"enum": ["pnpm", "npm", "bun"]
+		},
+		"generated": {
+			"description": "Written by tatara new / tatara upgrade: the CLI version and a hash of each framework file it wrote. Used by tatara upgrade.",
+			"type": "object",
+			"properties": {
+				"cli": {
+					"type": "string"
+				},
+				"files": {
+					"type": "object",
+					"additionalProperties": {
+						"type": "string"
+					}
+				}
+			},
+			"required": ["cli", "files"],
+			"additionalProperties": false
+		},
+		"ejected": {
+			"description": "Written by tatara eject: each package copied into src/ejected, with the version it was ejected at. tatara upgrade leaves these alone.",
+			"type": "object",
+			"additionalProperties": {
+				"type": "string"
+			}
+		},
+		"paths": {
+			"type": "object",
+			"description": "Where the app keeps what a package's commands and seeds import, when it isn't the default: default path \u2192 the app's path, e.g. { \"#core/authz/index\": \"#modules/authorization/index\" }.",
+			"additionalProperties": {
+				"type": "string",
+				"pattern": "^#"
+			},
+			"propertyNames": {
+				"pattern": "^#"
+			}
+		},
+		"registries": {
+			"description": "App-declared discovery kinds: tatara sync writes each one's matched files as one typed list to src/generated/<name>.ts.",
+			"type": "array",
+			"items": {
+				"type": "object",
+				"required": ["name", "glob"],
+				"properties": {
+					"name": {
+						"type": "string",
+						"pattern": "^[A-Za-z_$][A-Za-z0-9_$]*$",
+						"not": {
+							"enum": [
+								"routes",
+								"commands",
+								"consumers",
+								"schedules",
+								"events",
+								"subscribers",
+								"emails",
+								"notifications",
+								"channels",
+								"permissions",
+								"seeds",
+								"schema",
+								"prisma"
+							]
+						},
+						"description": "Identifier: the file is src/generated/<name>.ts and exports const <name>."
+					},
+					"glob": {
+						"description": "Globs from the app root; *.test.ts and *.d.ts are skipped.",
+						"oneOf": [
+							{
+								"type": "string",
+								"minLength": 1
+							},
+							{
+								"type": "array",
+								"items": {
+									"type": "string",
+									"minLength": 1
+								},
+								"minItems": 1
+							}
+						]
+					},
+					"export": {
+						"type": "string",
+						"pattern": "^(\\*|[A-Za-z_$][A-Za-z0-9_$]*)$",
+						"default": "default",
+						"description": "What each file contributes: \"default\", \"*\" (the module namespace) or a named export."
+					},
+					"each": {
+						"enum": ["item", "array", "record"],
+						"default": "item",
+						"description": "item: one T per file; array: a T[] per file, spread into the list; record: a Record<string, T> per file."
+					},
+					"type": {
+						"type": "object",
+						"required": ["name"],
+						"properties": {
+							"import": {
+								"type": "string"
+							},
+							"name": {
+								"type": "string"
+							}
+						},
+						"additionalProperties": false,
+						"description": "The item type T; leave out import for global types such as string."
+					},
+					"shape": {
+						"enum": ["list", "entries"],
+						"default": "list",
+						"description": "list: the values; entries: { owner, file, value }, owner \"module:<name>\" or \"core:<name>\"."
+					},
+					"unique": {
+						"type": "string",
+						"description": "A field no two items may share; the generated module throws on load otherwise. Not with each: record."
+					}
+				},
+				"additionalProperties": false
+			}
+		}
+	},
+	"additionalProperties": false
+}

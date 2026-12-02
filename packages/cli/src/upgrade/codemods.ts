@@ -16,6 +16,7 @@ import { jobsDrivers } from "./codemods/jobs-drivers.ts";
 import { migrationStatus } from "./codemods/migration-status.ts";
 import { notifierRoles } from "./codemods/notifier-roles.ts";
 import { packageCommands } from "./codemods/package-commands.ts";
+import { schemaUrlCodemod } from "./codemods/schema-url.ts";
 import { tablesInModules } from "./codemods/tables-in-modules.ts";
 import type { UpgradeContext } from "./context.ts";
 
@@ -52,4 +53,5 @@ export const CODEMODS: readonly Codemod[] = [
 	tablesInModules,
 	errorOptions,
 	migrationStatus,
+	schemaUrlCodemod,
 ];

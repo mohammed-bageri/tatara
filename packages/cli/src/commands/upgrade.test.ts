@@ -6,7 +6,8 @@ import { loadProject } from "../project/config.ts";
 import { hashContent } from "../project/hashes.ts";
 import type { Baseline } from "../upgrade/baseline.ts";
 import type { Codemod } from "../upgrade/codemods.ts";
-import { upgrade } from "./upgrade.ts";
+import type { UpgradeReport } from "../upgrade/context.ts";
+import { printUpgrade, upgrade } from "./upgrade.ts";
 
 const ORIGINAL = "export class NotFoundError extends Error {}\n";
 
@@ -46,6 +47,9 @@ const deps = (project: ReturnType<typeof fixture>, cli = "0.1.5") => ({
 	baseline: recordedOnly(project),
 	runSync: async () => {},
 	runInstall: async () => {},
+	releaseVersions: async (): Promise<Record<string, string>> => {
+		throw new Error("offline");
+	},
 });
 
 describe("upgrade", () => {
@@ -457,5 +461,206 @@ describe("upgrade", () => {
 		expect(loadProject(project.root).config.generated?.files["src/core/http/errors.ts"]).toBe(
 			hashContent('import { x } from "@tatara/new";\n'),
 		);
+	});
+
+	const blockedAt = (version: string): Codemod => ({
+		version,
+		id: `blocked-${version}`,
+		description: "",
+		run: async (ctx) => {
+			ctx.report.blocked.push(`blocked-${version}`);
+		},
+	});
+	const noop = (version: string): Codemod => ({
+		version,
+		id: `noop-${version}`,
+		description: "",
+		run: async () => {},
+	});
+	const oldPackages = JSON.stringify({
+		name: "app",
+		dependencies: { "@tatara/core": "^0.0.1" },
+		devDependencies: {},
+	});
+
+	it("raises packages only to what the reached release shipped when a codemod is blocked", async () => {
+		const project = fixture({ "package.json": oldPackages });
+		const asked: string[] = [];
+		const report = await upgrade(project, {
+			...deps(project, "0.1.6"),
+			codemods: [noop("0.1.4"), blockedAt("0.1.5")],
+			releaseVersions: async (version) => {
+				asked.push(version);
+				return { "@tatara/core": "0.0.4" };
+			},
+		});
+		expect(asked).toEqual(["0.1.4"]);
+		expect(report.blocked).toEqual(["blocked-0.1.5"]);
+		expect(JSON.parse(read(project.root, "package.json")).dependencies["@tatara/core"]).toBe(
+			"^0.0.4",
+		);
+	});
+
+	it("leaves packages alone, and says so, when the reached release's versions can't be read", async () => {
+		const project = fixture({ "package.json": oldPackages });
+		const report = await upgrade(project, {
+			...deps(project, "0.1.6"),
+			codemods: [noop("0.1.4"), blockedAt("0.1.5")],
+		});
+		expect(JSON.parse(read(project.root, "package.json")).dependencies["@tatara/core"]).toBe(
+			"^0.0.1",
+		);
+		expect(report.notes.join("\n")).toContain("were not raised");
+	});
+
+	it("leaves packages alone when the first due codemod is blocked", async () => {
+		const project = fixture({ "package.json": oldPackages });
+		await upgrade(project, { ...deps(project, "0.1.6"), codemods: [blockedAt("0.1.4")] });
+		expect(JSON.parse(read(project.root, "package.json")).dependencies["@tatara/core"]).toBe(
+			"^0.0.1",
+		);
+	});
+
+	it("dry run: a codemod sees what an earlier one wrote or removed, and disk stays as it was", async () => {
+		const project = fixture();
+		const seen: (string | undefined)[] = [];
+		const report = await upgrade(project, {
+			...deps(project),
+			dryRun: true,
+			codemods: [
+				{
+					version: "0.1.4",
+					id: "write",
+					description: "",
+					run: async (ctx) => {
+						await ctx.write("src/core/http/new.ts", "export const a = 1;\n");
+						await ctx.removeIfUnchanged("src/core/http/errors.ts");
+					},
+				},
+				{
+					version: "0.1.5",
+					id: "read",
+					description: "",
+					run: async (ctx) => {
+						seen.push(await ctx.read("src/core/http/new.ts"));
+						seen.push(await ctx.read("src/core/http/errors.ts").catch(() => undefined));
+						seen.push((await ctx.list(["src/core/**/*.ts"])).join(","));
+						expect(await ctx.removeIfUnchanged("src/core/http/errors.ts")).toBe("missing");
+					},
+				},
+			],
+		});
+		expect(seen).toEqual(["export const a = 1;\n", undefined, "src/core/http/new.ts"]);
+		expect(report.removed).toEqual(["src/core/http/errors.ts"]);
+		expect(read(project.root, "src/core/http/errors.ts")).toBe(ORIGINAL);
+		expect(() => read(project.root, "src/core/http/new.ts")).toThrow();
+	});
+
+	it("regenerate keeps a file imported by a relative path", async () => {
+		const project = fixture({
+			"src/core/http/handler.ts": 'import { NotFoundError } from "./errors.js";\n',
+		});
+		const report = await upgrade(project, {
+			...deps(project),
+			codemods: [
+				{
+					version: "0.1.4",
+					id: "regen",
+					description: "",
+					run: async (ctx) => {
+						expect(await ctx.regenerate("src/core/http/errors.ts")).toBe("kept");
+					},
+				},
+			],
+		});
+		expect(report.removed).toEqual([]);
+		expect(report.notes.join("\n")).toContain("src/core/http/handler.ts");
+	});
+
+	it("rewrites imports in .tsx and .mts files", async () => {
+		const project = fixture({
+			"src/modules/x/view.tsx": 'import { NotFoundError } from "#core/http/errors";\n',
+			"src/modules/x/tool.mts": 'import { NotFoundError } from "#core/http/errors";\n',
+		});
+		await upgrade(project, {
+			...deps(project),
+			codemods: [
+				{
+					version: "0.1.4",
+					id: "imports",
+					description: "",
+					run: async (ctx) => {
+						expect(await ctx.rewriteImports("#core/http/errors", "@tatara/http")).toBe(2);
+					},
+				},
+			],
+		});
+		expect(read(project.root, "src/modules/x/view.tsx")).toContain('"@tatara/http"');
+		expect(read(project.root, "src/modules/x/tool.mts")).toContain('"@tatara/http"');
+	});
+
+	it("points an old tatara $schema at the reached release's published schema", async () => {
+		for (const old of [
+			"https://raw.githubusercontent.com/mohammed-bageri/tatara/main/schema/tatara.json",
+			"https://github.com/mohammed-bageri/tatara-cli/blob/main/schema/tatara.json",
+			"https://unpkg.com/@tatara/cli@0.21.0/schema.json",
+		]) {
+			const project = fixture();
+			const config = JSON.parse(read(project.root, "tatara.json"));
+			writeFileSync(join(project.root, "tatara.json"), JSON.stringify({ $schema: old, ...config }));
+			await upgrade(loadProject(project.root), {
+				...deps(project),
+				codemods: [noop("0.1.4")],
+			});
+			expect(JSON.parse(read(project.root, "tatara.json")).$schema).toBe(
+				"https://unpkg.com/@tatara/cli@0.1.5/schema.json",
+			);
+		}
+	});
+
+	it("leaves a $schema the app chose itself", async () => {
+		const project = fixture();
+		const config = JSON.parse(read(project.root, "tatara.json"));
+		const own = "https://example.com/my-schema.json";
+		writeFileSync(join(project.root, "tatara.json"), JSON.stringify({ $schema: own, ...config }));
+		await upgrade(loadProject(project.root), { ...deps(project), codemods: [noop("0.1.4")] });
+		expect(JSON.parse(read(project.root, "tatara.json")).$schema).toBe(own);
+	});
+
+	it("reports why files counted as changed when the baseline was offline", async () => {
+		const project = fixture();
+		const report = await upgrade(project, {
+			...deps(project),
+			baseline: { isUnchanged: async () => false, problems: () => ["Could not list releases"] },
+			codemods: [noop("0.1.4")],
+		});
+		expect(report.notes).toContain("Could not list releases");
+	});
+});
+
+describe("printUpgrade", () => {
+	const report = (): UpgradeReport => ({
+		ran: ["move-http"],
+		written: [],
+		regenerated: [],
+		removed: [],
+		kept: [{ path: "src/core/http/response.ts", diff: "+export const edited = true;" }],
+		notes: [],
+		blocked: [],
+	});
+
+	it("lists kept files and how to see them", () => {
+		const lines: string[] = [];
+		printUpgrade(report(), "0.1.3", "0.1.5", { log: (l) => lines.push(l) });
+		const out = lines.join("\n");
+		expect(out).toContain("src/core/http/response.ts");
+		expect(out).toContain("--diff");
+		expect(out).not.toContain("edited = true");
+	});
+
+	it("prints each kept file's content with --diff", () => {
+		const lines: string[] = [];
+		printUpgrade(report(), "0.1.3", "0.1.5", { diff: true, log: (l) => lines.push(l) });
+		expect(lines.join("\n")).toContain("+export const edited = true;");
 	});
 });

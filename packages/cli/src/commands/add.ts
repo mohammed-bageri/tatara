@@ -7,7 +7,7 @@ import { FEATURES } from "../features/index.ts";
 import type { Addon, AppOptions } from "../features/types.ts";
 import { cliVersion } from "../paths.ts";
 import { loadProject, type Project, type ProjectConfig } from "../project/config.ts";
-import { hashTrackedFiles } from "../project/hashes.ts";
+import { hashFiles } from "../project/hashes.ts";
 import { type Baseline, createBaseline } from "../upgrade/baseline.ts";
 import { sync } from "./sync.ts";
 import { biomeFormat, pmInstall } from "./upgrade.ts";
@@ -200,7 +200,7 @@ export async function addAddons(
 
 	const configPath = abs("tatara.json");
 	const config = JSON.parse(await readFile(configPath, "utf8")) as ProjectConfig;
-	const hashes = await hashTrackedFiles(project.root);
+	const hashes = await hashFiles(project.root, report.written);
 	const files = { ...(config.generated?.files ?? {}) };
 	for (const path of report.written) if (hashes[path]) files[path] = hashes[path];
 	const next: ProjectConfig = {

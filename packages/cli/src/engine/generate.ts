@@ -6,7 +6,7 @@ import { stringify } from "yaml";
 import type { AppOptions, EnvVar, Feature } from "../features/types.ts";
 import { cliVersion, TEMPLATES_DIR, versionOf } from "../paths.ts";
 import { pmCommands } from "../pm.ts";
-import type { ProjectConfig } from "../project/config.ts";
+import { type ProjectConfig, schemaUrl } from "../project/config.ts";
 import { isApplicable, resolveFeatures } from "./resolve.ts";
 import { fillSlots, type SlotFill } from "./slots.ts";
 
@@ -305,7 +305,7 @@ export async function renderApp(
 	if (options.packageManager === "pnpm") files.set("pnpm-workspace.yaml", pnpmWorkspace(features));
 
 	const config: ProjectConfig = {
-		$schema: "https://raw.githubusercontent.com/mohammed-bageri/tatara/main/schema/tatara.json",
+		$schema: schemaUrl(cliVersion()),
 		version: cliVersion(),
 		name: options.name,
 		orm: options.orm,

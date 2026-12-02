@@ -1,12 +1,17 @@
-import { existsSync } from "node:fs";
 import { readFile, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import pc from "picocolors";
 import { x } from "tinyexec";
 import { cliVersion as installedCliVersion, templateVersions, versionOf } from "../paths.ts";
 import { pmCommands } from "../pm.ts";
-import type { Project, ProjectConfig } from "../project/config.ts";
-import { hashTrackedFiles } from "../project/hashes.ts";
+import { runBiome } from "../project/biome.ts";
+import {
+	isTataraSchemaUrl,
+	type Project,
+	type ProjectConfig,
+	schemaUrl,
+} from "../project/config.ts";
+import { hashFiles } from "../project/hashes.ts";
 import { type Baseline, compareVersions, createBaseline } from "../upgrade/baseline.ts";
 import { CODEMODS, type Codemod } from "../upgrade/codemods.ts";
 import { createContext, type UpgradeContext, type UpgradeReport } from "../upgrade/context.ts";
@@ -22,6 +27,8 @@ export interface UpgradeOptions {
 	runInstall?: (project: Project) => Promise<void>;
 	/** formats a file in the app (default: the app's own Biome, when installed) */
 	formatFile?: (file: string, project: Project) => Promise<void>;
+	/** templates/versions.json of a release (default: from unpkg) */
+	releaseVersions?: (version: string) => Promise<Record<string, string>>;
 }
 
 export async function pmInstall(project: Project): Promise<void> {
@@ -34,22 +41,32 @@ export async function pmInstall(project: Project): Promise<void> {
 		throw new Error(`${cmd} ${args.join(" ")} failed; fix it, then run the command again`);
 }
 
-/** Sets every @tatara/* library the app depends on to the range this CLI ships with. */
-async function bumpPackages(ctx: UpgradeContext): Promise<void> {
+/** templates/versions.json of a published @tatara/cli release. */
+export async function releaseTemplateVersions(version: string): Promise<Record<string, string>> {
+	const res = await fetch(`https://unpkg.com/@tatara/cli@${version}/templates/versions.json`);
+	if (!res.ok) throw new Error(`unpkg answered ${res.status}`);
+	return (await res.json()) as Record<string, string>;
+}
+
+/** Raises every @tatara/* library the app depends on to the range `rangeOf` gives. */
+async function bumpPackages(
+	ctx: UpgradeContext,
+	rangeOf: (name: string) => string | undefined,
+): Promise<void> {
 	const pkg = JSON.parse(await ctx.read("package.json")) as {
 		dependencies?: Record<string, string>;
 		devDependencies?: Record<string, string>;
 	};
-	const known = templateVersions();
 	for (const dev of [false, true]) {
 		for (const [name, range] of Object.entries(
 			(dev ? pkg.devDependencies : pkg.dependencies) ?? {},
 		)) {
 			// the app picks the CLI it upgrades with
-			if (!name.startsWith("@tatara/") || name === "@tatara/cli" || !(name in known)) continue;
+			if (!name.startsWith("@tatara/") || name === "@tatara/cli") continue;
+			const next = rangeOf(name);
+			if (next === undefined) continue;
 			// raise plain ^x.y.z ranges only; pins, file: specs and newer ranges are the app's choice
 			const current = /^\^(\d+\.\d+\.\d+)$/.exec(range)?.[1];
-			const next = versionOf(name);
 			const shipped = /^\^(\d+\.\d+\.\d+)$/.exec(next)?.[1];
 			if (!current || !shipped || compareVersions(current, shipped) >= 0) continue;
 			await ctx.addDependency(name, next, { dev });
@@ -58,12 +75,7 @@ async function bumpPackages(ctx: UpgradeContext): Promise<void> {
 }
 
 export async function biomeFormat(file: string, project: Project): Promise<void> {
-	const biome = join(project.root, "node_modules", ".bin", "biome");
-	if (!existsSync(biome)) return;
-	await x(biome, ["check", "--write", file], {
-		throwOnError: false,
-		nodeOptions: { cwd: project.root },
-	});
+	await runBiome(project.root, ["check", "--write", file], project.root);
 }
 
 /**
@@ -76,7 +88,10 @@ async function nextRecord(
 ): Promise<Record<string, string>> {
 	const record = { ...(project.config.generated?.files ?? {}) };
 	for (const path of report.removed) delete record[path];
-	const current = await hashTrackedFiles(project.root);
+	const current = await hashFiles(
+		project.root,
+		report.regenerated.filter((path) => path !== "tatara.json"),
+	);
 	for (const path of report.regenerated) {
 		const hash = current[path];
 		if (hash) record[path] = hash;
@@ -115,7 +130,23 @@ export async function upgrade(project: Project, opts: UpgradeOptions = {}): Prom
 			reached = previous?.version ?? from;
 		}
 	}
-	await bumpPackages(ctx);
+	// packages must not get ahead of the code: a blocked codemod leaves the app on `reached`
+	if (reached === target) {
+		const known = templateVersions();
+		await bumpPackages(ctx, (name) => (name in known ? versionOf(name) : undefined));
+	} else if (reached !== from) {
+		const shipped = await (opts.releaseVersions ?? releaseTemplateVersions)(reached).catch(
+			() => undefined,
+		);
+		if (shipped)
+			await bumpPackages(ctx, (name) => (shipped[name] ? `^${shipped[name]}` : undefined));
+		else
+			ctx.report.notes.push(
+				`@tatara/* packages were not raised: could not read what tatara ${reached} ships; they are raised once the blocked codemods run.`,
+			);
+	}
+	for (const note of ctx.baseline.problems?.() ?? [])
+		if (!ctx.report.notes.includes(note)) ctx.report.notes.push(note);
 	if (opts.dryRun) return ctx.report;
 
 	const format = opts.formatFile ?? biomeFormat;
@@ -127,6 +158,7 @@ export async function upgrade(project: Project, opts: UpgradeOptions = {}): Prom
 	const config = JSON.parse(await readFile(path, "utf8")) as ProjectConfig;
 	const next: ProjectConfig = {
 		...config,
+		...(isTataraSchemaUrl(config.$schema) ? { $schema: schemaUrl(reached) } : {}),
 		version: reached,
 		generated: { cli: reached, files: await nextRecord(project, ctx.report) },
 	};
@@ -138,23 +170,35 @@ export async function upgrade(project: Project, opts: UpgradeOptions = {}): Prom
 	return ctx.report;
 }
 
-export function printUpgrade(report: UpgradeReport, from: string, to: string): void {
+export function printUpgrade(
+	report: UpgradeReport,
+	from: string,
+	to: string,
+	opts: { diff?: boolean; log?: (line: string) => void } = {},
+): void {
+	const log = opts.log ?? console.log;
 	if (report.ran.length === 0 && report.removed.length === 0 && report.kept.length === 0) {
-		console.log(pc.green(`nothing to upgrade (${from} → ${to})`));
+		log(pc.green(`nothing to upgrade (${from} → ${to})`));
 		return;
 	}
-	console.log(pc.bold(`tatara upgrade ${from} → ${to}`));
-	for (const id of report.ran) console.log(`  ran ${id}`);
-	for (const path of report.removed)
-		console.log(pc.dim(`  removed ${path} (now provided by a package)`));
-	for (const { path } of report.kept) {
-		console.log(
-			pc.yellow(`  kept ${path}: changed in this app; move the change into options or eject`),
+	log(pc.bold(`tatara upgrade ${from} → ${to}`));
+	for (const id of report.ran) log(`  ran ${id}`);
+	for (const path of report.removed) log(pc.dim(`  removed ${path} (now provided by a package)`));
+	if (report.kept.length > 0) {
+		log(
+			pc.yellow(
+				`  kept ${report.kept.length} file(s) changed in this app; move the change into options or eject:`,
+			),
 		);
+		for (const { path, diff } of report.kept) {
+			log(pc.yellow(`    ${path}`));
+			if (opts.diff) log(diff.replace(/^/gm, "      "));
+		}
+		if (!opts.diff) log(pc.dim("  see the app's version of each: tatara upgrade --dry-run --diff"));
 	}
-	for (const note of report.notes) console.log(`  ${note}`);
+	for (const note of report.notes) log(`  ${note}`);
 	if (report.blocked.length > 0)
-		console.log(
+		log(
 			pc.yellow(
 				`  ${report.blocked.join(", ")} did not run: make the changes above, then run tatara upgrade again`,
 			),

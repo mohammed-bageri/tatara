@@ -18,7 +18,7 @@ import type {
 import { cliVersion } from "../paths.ts";
 import { pmCommands } from "../pm.ts";
 import { loadProject, type ProjectConfig } from "../project/config.ts";
-import { hashTrackedFiles } from "../project/hashes.ts";
+import { hashGeneratedFiles } from "../project/hashes.ts";
 import { afterCreate } from "./post-create.ts";
 import { sync } from "./sync.ts";
 
@@ -230,6 +230,12 @@ function fromFlags(name: string, flags: NewFlags): AppOptions {
 	};
 }
 
+/** `path` as one shell word; double quotes work in POSIX shells, cmd and PowerShell alike. */
+export function shellQuote(path: string): string {
+	if (/^[\w@%+=:,./\\-]+$/.test(path)) return path;
+	return `"${path.replace(/(["$`])/g, "\\$1")}"`;
+}
+
 async function pmVersion(pm: PackageManager): Promise<string | undefined> {
 	const result = await x(pm, ["--version"], { throwOnError: false });
 	return result.exitCode === 0 ? result.stdout.trim() : undefined;
@@ -320,7 +326,7 @@ export async function newApp(dir: string | undefined, rawFlags: NewFlags): Promi
 	}
 
 	const next = [
-		`cd ${target}`,
+		`cd ${shellQuote(target)}`,
 		...(flags.install === false ? [pm.install.join(" ")] : []),
 		`${pm.run} dev`,
 	];
@@ -332,6 +338,6 @@ export async function newApp(dir: string | undefined, rawFlags: NewFlags): Promi
 async function recordGenerated(root: string): Promise<void> {
 	const path = join(root, "tatara.json");
 	const config = JSON.parse(await readFile(path, "utf8")) as ProjectConfig;
-	config.generated = { cli: cliVersion(), files: await hashTrackedFiles(root) };
+	config.generated = { cli: cliVersion(), files: await hashGeneratedFiles(root) };
 	await writeFile(path, `${JSON.stringify(config, null, "\t")}\n`);
 }

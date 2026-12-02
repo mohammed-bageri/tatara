@@ -11,6 +11,7 @@ import { doctor, printDoctor } from "./commands/doctor.ts";
 import { EjectError, eject } from "./commands/eject.ts";
 import { newApp } from "./commands/new.ts";
 import { listRoutes, printRoutes } from "./commands/routes.ts";
+import { printStatus, status } from "./commands/status.ts";
 import { sync } from "./commands/sync.ts";
 import { tinker } from "./commands/tinker.ts";
 import { biomeFormat, printUpgrade, upgrade } from "./commands/upgrade.ts";
@@ -220,15 +221,27 @@ program
 	});
 
 program
+	.command("status")
+	.description("List generated files the app changed or deleted, from the hashes in tatara.json")
+	.option("--all", "also list unchanged files")
+	.option("--json", "machine-readable output")
+	.action(async (flags: { all?: boolean; json?: boolean }) => {
+		const report = await status(loadProject());
+		if (flags.json) console.log(JSON.stringify(report, null, 2));
+		else printStatus(report, flags);
+	});
+
+program
 	.command("upgrade")
 	.description("Run this CLI version's codemods on the app, then sync and verify")
 	.option("--dry-run", "show what would change without writing")
 	.option("--no-verify", "skip pnpm verify at the end")
-	.action(async (flags: { dryRun?: boolean; verify?: boolean }) => {
+	.option("--diff", "print the app's version of each file that was kept")
+	.action(async (flags: { dryRun?: boolean; verify?: boolean; diff?: boolean }) => {
 		const project = loadProject();
 		const from = project.config.version;
 		const report = await upgrade(project, { dryRun: flags.dryRun });
-		printUpgrade(report, from, cliVersion());
+		printUpgrade(report, from, cliVersion(), { diff: flags.diff });
 		if (!flags.dryRun && flags.verify !== false && !(await verify(loadProject()))) {
 			process.exitCode = 1;
 		}
