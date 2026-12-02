@@ -336,6 +336,12 @@ export const temporal: Feature = {
 	},
 	slots: [
 		{
+			file: "Dockerfile",
+			slot: "docker-image",
+			content:
+				"# Temporal's native core bridge needs glibc, which Alpine (musl) lacks\nARG NODE_IMAGE=node:24-slim",
+		},
+		{
 			file: "tsdown.config.ts",
 			slot: "entries",
 			content:
@@ -1026,23 +1032,6 @@ export const storage: Feature = {
 	},
 	composeVolumes: ["storage-data"],
 	slots: [
-		{
-			file: "src/core/config/env.ts",
-			slot: "env-refine",
-			content: [
-				"serverSchema = serverSchema.superRefine((data, ctx) => {",
-				'\tif (data.STORAGE_DRIVER === "s3") {',
-				"\t\tif (!data.S3_BUCKET) {",
-				"\t\t\tctx.addIssue({",
-				'\t\t\t\tcode: z.ZodIssueCode.custom,',
-				'\t\t\t\tmessage: "S3_BUCKET is required when STORAGE_DRIVER=s3",',
-				'\t\t\t\tpath: ["S3_BUCKET"],',
-				"\t\t\t});",
-				"\t\t}",
-				"\t}",
-				"});",
-			].join("\n"),
-		},
 		{
 			file: "Dockerfile",
 			slot: "docker-runtime",

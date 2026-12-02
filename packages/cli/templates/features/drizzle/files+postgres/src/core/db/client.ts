@@ -1,6 +1,7 @@
 import { drizzle } from "drizzle-orm/node-postgres";
 import pg from "pg";
 import { env } from "#core/config/env";
+import { connectionSetup } from "#core/db/connection";
 import { registerReadinessCheck } from "@tatara/core";
 import { onShutdown } from "@tatara/core";
 import * as schema from "#generated/schema";
@@ -8,8 +9,7 @@ import * as schema from "#generated/schema";
 export const pool = new pg.Pool({
 	connectionString: env.DATABASE_URL,
 	max: env.DATABASE_POOL_MAX,
-	// onConnect runs when a new connection is added to the pool; use it for per-connection setup
-	// onConnect: async (client) => { await client.query('SET ...') },
+	onConnect: connectionSetup,
 });
 
 export const db = drizzle({ client: pool, schema, casing: "snake_case" });

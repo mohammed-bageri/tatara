@@ -1,5 +1,6 @@
 import { PrismaPg } from "@prisma/adapter-pg";
 import { env } from "#core/config/env";
+import { connectionSetup } from "#core/db/connection";
 import { registerReadinessCheck } from "@tatara/core";
 import { onShutdown } from "@tatara/core";
 import { type Prisma, PrismaClient } from "#generated/prisma/client";
@@ -8,8 +9,7 @@ export const db = new PrismaClient({
 	adapter: new PrismaPg({
 		connectionString: env.DATABASE_URL,
 		max: env.DATABASE_POOL_MAX,
-		// onConnect runs when a new connection is added to the pool; use it for per-connection setup
-		// onConnect: async (client) => { await client.query('SET ...') },
+		onConnect: connectionSetup,
 	}),
 });
 
