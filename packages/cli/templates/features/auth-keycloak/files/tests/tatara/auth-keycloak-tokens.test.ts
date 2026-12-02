@@ -76,7 +76,9 @@ describe("Keycloak access tokens", () => {
 
 	it("treats service-account tokens as services without a user row", async () => {
 		const sub = newId();
-		const res = await me(await keycloakToken({ sub, username: "service-account-billing" }));
+		const res = await me(
+			await keycloakToken({ sub, clientId: "billing", username: "service-account-billing" }),
+		);
 		expect(res.body.data).toMatchObject({ userId: sub, kind: "service" });
 		expect(await find<UserRow>("user", { id: sub })).toBeNull();
 	});

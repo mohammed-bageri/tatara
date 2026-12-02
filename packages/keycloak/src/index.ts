@@ -6,6 +6,7 @@ export {
 	keycloakTokens,
 } from "./plugin.ts";
 export {
+	isServiceAccount,
 	type KeycloakClaims,
 	type KeycloakVerifier,
 	type KeycloakVerifierOptions,

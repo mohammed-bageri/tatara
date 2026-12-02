@@ -1,7 +1,13 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { createAI } from "./client.ts";
 import { AIError, type AIErrorCode } from "./errors.ts";
-import type { AIProvider, AIProviderResult, AIRequest } from "./types.ts";
+import type {
+	AIEmbeddingResult,
+	AIEmbedRequest,
+	AIProvider,
+	AIProviderResult,
+	AIRequest,
+} from "./types.ts";
 
 function fake(name: string, configured = true) {
 	const generate = vi.fn<(r: AIRequest) => Promise<AIProviderResult>>(async (r) => ({
@@ -10,8 +16,10 @@ function fake(name: string, configured = true) {
 		usage: { promptTokens: 1_000_000, completionTokens: 1_000_000, totalTokens: 2_000_000 },
 		raw: { name },
 	}));
-	const embed = vi.fn(async (texts: string[], _o: { dimensions?: number }) =>
-		texts.map((t) => [t.length, 1]),
+	const embed = vi.fn(
+		async (texts: string[], _o: AIEmbedRequest): Promise<AIEmbeddingResult> => ({
+			embeddings: texts.map((t) => [t.length, 1]),
+		}),
 	);
 	const provider: AIProvider = {
 		configured,
@@ -198,6 +206,19 @@ describe("retries", () => {
 		expect(a.generate).toHaveBeenCalledTimes(3);
 	});
 
+	it("stops at once when the caller aborts: no retry, no fallback", async () => {
+		const controller = new AbortController();
+		a.generate.mockImplementationOnce(async () => {
+			controller.abort(new Error("caller gave up"));
+			throw new Error("fetch failed: aborted");
+		});
+		await expect(make().generateText("hi", { signal: controller.signal })).rejects.toThrow(
+			"caller gave up",
+		);
+		expect(a.generate).toHaveBeenCalledTimes(1);
+		expect(b.generate).not.toHaveBeenCalled();
+	});
+
 	it("does not retry a classified error", async () => {
 		a.generate.mockRejectedValueOnce(err("SAFETY_FILTER"));
 		await expect(make().generateText("hi")).rejects.toThrow();
@@ -206,6 +227,14 @@ describe("retries", () => {
 });
 
 describe("request", () => {
+	it("hands timeout and signal to the provider and returns its finishReason", async () => {
+		const signal = new AbortController().signal;
+		a.generate.mockResolvedValueOnce({ text: "t", model: "m", finishReason: "STOP", raw: {} });
+		const res = await make().generateText("hi", { timeout: 1234, signal });
+		expect(a.generate.mock.calls[0]?.[0]).toMatchObject({ timeout: 1234, signal });
+		expect(res.finishReason).toBe("STOP");
+	});
+
 	it("passes options and the file through untouched", async () => {
 		const data = Buffer.from("%PDF-1.7 مرحبا");
 		await make().generateText("read it", {
@@ -290,6 +319,21 @@ describe("generateJson", () => {
 		expect((await make().generateJson("x", schema)).data).toEqual({ n: 1 });
 	});
 
+	it("keeps the usage and cost of a reply that was not JSON", async () => {
+		a.generate.mockResolvedValueOnce({
+			text: "sorry, no",
+			model: "m",
+			usage: { promptTokens: 1_000_000, completionTokens: 0, totalTokens: 1_000_000 },
+			raw: {},
+		});
+		const ai = make({ pricing: { m: { inputPerMillion: 2, outputPerMillion: 0 } } });
+		await expect(ai.generateJson("x")).rejects.toMatchObject({
+			code: "INVALID_RESPONSE",
+			usage: { promptTokens: 1_000_000 },
+			costUsd: 2,
+		});
+	});
+
 	it("throws INVALID_RESPONSE for prose or a failed schema", async () => {
 		answer("sorry, no");
 		await expect(make().generateJson("x")).rejects.toMatchObject({
@@ -313,6 +357,7 @@ describe("embed", () => {
 	it("embeds with the default provider and reports the model", async () => {
 		const res = await make().embed(["ab", "c"], { dimensions: 768 });
 		expect(res).toEqual({
+			costUsd: null,
 			embeddings: [
 				[2, 1],
 				[1, 1],
@@ -321,6 +366,24 @@ describe("embed", () => {
 			model: "a-embed",
 		});
 		expect(a.embed).toHaveBeenCalledWith(["ab", "c"], { dimensions: 768 });
+	});
+
+	it("reports usage and its cost", async () => {
+		a.embed.mockResolvedValueOnce({
+			embeddings: [[1]],
+			usage: { promptTokens: 1_000_000, completionTokens: 0, totalTokens: 1_000_000 },
+		});
+		const ai = make({ pricing: { "a-embed": { inputPerMillion: 0.02, outputPerMillion: 0 } } });
+		expect(await ai.embed(["x"])).toMatchObject({
+			usage: { promptTokens: 1_000_000 },
+			costUsd: 0.02,
+		});
+	});
+
+	it("passes timeout and signal to the provider", async () => {
+		const signal = new AbortController().signal;
+		await make().embed(["x"], { timeout: 5000, signal });
+		expect(a.embed).toHaveBeenCalledWith(["x"], { timeout: 5000, signal });
 	});
 
 	it("never falls back", async () => {

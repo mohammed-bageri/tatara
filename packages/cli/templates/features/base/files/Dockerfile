@@ -1,7 +1,10 @@
 # syntax=docker/dockerfile:1
 # One image for every entrypoint. Default: the API.
 # Other processes: override the command, e.g. `node dist/apps/worker/index.mjs`.
-FROM node:24-alpine AS base
+# Alpine keeps the image small; features that need glibc override NODE_IMAGE below.
+ARG NODE_IMAGE=node:24-alpine
+# tatara:slot docker-image
+FROM ${NODE_IMAGE} AS base
 WORKDIR /app
 # tatara:slot docker-base
 

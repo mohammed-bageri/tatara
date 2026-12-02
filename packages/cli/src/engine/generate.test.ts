@@ -197,4 +197,40 @@ describe("renderApp", () => {
 		expect(compose).not.toContain("postgres:");
 		expect(compose).not.toContain("mailpit:");
 	});
+
+	const app = (overrides: Partial<AppOptions>) =>
+		renderApp(
+			validateOptions({
+				name: "app",
+				orm: "drizzle",
+				database: "postgres",
+				auth: "none",
+				authMethods: [],
+				addons: [],
+				packageManager: "pnpm",
+				...overrides,
+			}),
+		);
+
+	it("builds on Alpine, and on Debian slim only with Temporal", async () => {
+		const alpine = (await app({})).get("Dockerfile") ?? "";
+		expect(alpine).toContain("ARG NODE_IMAGE=node:24-alpine\nFROM ${NODE_IMAGE} AS base");
+		expect(alpine).not.toContain("slim");
+		const temporal = (await app({ addons: ["temporal"] })).get("Dockerfile") ?? "";
+		// a later ARG default wins, so this one Dockerfile serves both
+		expect(temporal).toMatch(
+			/ARG NODE_IMAGE=node:24-alpine\n.*\nARG NODE_IMAGE=node:24-slim\nFROM/,
+		);
+	});
+
+	it.each(["drizzle", "prisma"] as const)(
+		"runs the app's connectionSetup on every new %s Postgres connection",
+		async (orm) => {
+			const files = await app({ orm });
+			expect(files.get("src/core/db/client.ts")).toContain("onConnect: connectionSetup,");
+			expect(files.get("src/core/db/connection.ts")).toContain(
+				"export async function connectionSetup(client: ClientBase)",
+			);
+		},
+	);
 });

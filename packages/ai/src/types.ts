@@ -27,6 +27,9 @@ export interface AIRequest {
 	maxTokens?: number;
 	/** Gemini thinking budget in tokens (0 turns thinking off on 2.5 Flash); others ignore it */
 	thinkingBudget?: number;
+	/** Per-attempt request timeout in milliseconds */
+	timeout?: number;
+	signal?: AbortSignal;
 }
 
 export interface AIProviderResult {
@@ -34,7 +37,21 @@ export interface AIProviderResult {
 	/** The model that answered */
 	model: string;
 	usage?: AIUsage;
+	finishReason?: string;
 	raw: unknown;
+}
+
+export interface AIEmbeddingResult {
+	/** One vector per input text, in order */
+	embeddings: number[][];
+	usage?: AIUsage;
+}
+
+export interface AIEmbedRequest {
+	dimensions?: number;
+	/** Per-attempt request timeout in milliseconds */
+	timeout?: number;
+	signal?: AbortSignal;
 }
 
 /**
@@ -48,7 +65,7 @@ export interface AIProvider {
 	readonly label?: string;
 	generate(request: AIRequest): Promise<AIProviderResult>;
 	readonly embeddingModel?: string;
-	embed?(texts: string[], options: { dimensions?: number }): Promise<number[][]>;
+	embed?(texts: string[], options: AIEmbedRequest): Promise<AIEmbeddingResult>;
 	/** Maps an SDK error to an AIError; `classifyError` when unset */
 	classifyError?(error: unknown): AIError;
 }

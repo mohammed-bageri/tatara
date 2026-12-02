@@ -336,6 +336,12 @@ export const temporal: Feature = {
 	},
 	slots: [
 		{
+			file: "Dockerfile",
+			slot: "docker-image",
+			content:
+				"# Temporal's native core bridge needs glibc, which Alpine (musl) lacks\nARG NODE_IMAGE=node:24-slim",
+		},
+		{
 			file: "tsdown.config.ts",
 			slot: "entries",
 			content:

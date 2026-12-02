@@ -47,7 +47,10 @@ export function s3Storage({
 		ensureBucket: () => ensureBucket(client, bucket),
 		async put(key, body, contentType) {
 			if (createBucket) {
-				bucketReady ??= ensureBucket(client, bucket);
+				bucketReady ??= ensureBucket(client, bucket).catch((error) => {
+					bucketReady = undefined; // don't cache failed attempts
+					throw error;
+				});
 				await bucketReady;
 			}
 			await client.send(
@@ -135,12 +138,21 @@ export function s3Storage({
 	};
 }
 
+function bucketMissing(error: unknown): boolean {
+	const e = error as { name?: string; $metadata?: { httpStatusCode?: number } } | null;
+	return (
+		e?.name === "NotFound" || e?.name === "NoSuchBucket" || e?.$metadata?.httpStatusCode === 404
+	);
+}
+
 /** Creates the bucket when it does not exist; true when it was created. */
 export async function ensureBucket(client: S3Client, bucket: string): Promise<boolean> {
 	try {
 		await client.send(new HeadBucketCommand({ Bucket: bucket }));
 		return false;
-	} catch {
+	} catch (error) {
+		// only a missing bucket is created; 403 (exists, not ours to read) and outages are thrown
+		if (!bucketMissing(error)) throw error;
 		await client.send(new CreateBucketCommand({ Bucket: bucket }));
 		return true;
 	}

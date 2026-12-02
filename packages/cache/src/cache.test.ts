@@ -98,6 +98,18 @@ for (const [name, make] of drivers) {
 			expect(await cache.get("race")).toBe(20);
 		});
 
+		it("reports the time left before a key expires", async () => {
+			const cache = fresh();
+			await cache.increment("window", { ttlMs: 10_000 });
+			await wait(50);
+			const left = await cache.ttl("window");
+			expect(left).toBeGreaterThan(8_000);
+			expect(left).toBeLessThanOrEqual(9_960);
+			await cache.set("forever", 1);
+			expect(await cache.ttl("forever")).toBeNull();
+			expect(await cache.ttl("missing")).toBeNull();
+		});
+
 		it("wraps a computation, calling it once while cached", async () => {
 			const cache = fresh();
 			const fn = vi.fn(async () => ({ total: 42 }));

@@ -56,6 +56,13 @@ const TARGETS_SQL_ALL = TARGETS_SQL.replace(
 	"",
 );
 
+// restarts (to START WITH) only the sequences used since their last restart
+const RESTART_USED_SEQUENCES = `
+	select setval(seq.name::regclass, ps.start_value, false)
+	from unnest($1::text[]) as seq(name)
+	join pg_sequences ps on format('%I.%I', ps.schemaname, ps.sequencename) = seq.name
+	where ps.last_value is not null`;
+
 const REACH_SQL = `
 	with recursive reach(oid) as (
 		select c.oid from pg_class c join pg_namespace n on n.oid = c.relnamespace
@@ -100,9 +107,9 @@ async function withConnection<T>(
 }
 
 /**
- * Empties every table that holds rows (in `schemas`, minus `exclude`) and restarts their
- * owned sequences: one EXISTS probe, then a DELETE per dirty table with FK triggers off
- * (`session_replication_role = replica`, which needs a superuser). Far cheaper than a
+ * Empties every table that holds rows (in `schemas`, minus `exclude`) and restarts every owned
+ * sequence used since its last restart: one EXISTS probe, a DELETE per dirty table with FK
+ * triggers off (`session_replication_role = replica`, which needs a superuser). Far cheaper than a
  * TRUNCATE of every table when a test touched a few. The table list is read once per
  * `target` and options; tables created later are not seen.
  *
@@ -137,6 +144,7 @@ export async function cleanDatabase(
 	}
 	const list = await targets;
 	if (list.length === 0) return;
+	const sequences = list.flatMap((t) => t.sequences);
 	const probe = list
 		.map((t, i) => `select ${i} as i where exists (select 1 from ${t.qualified})`)
 		.join(" union all ");
@@ -154,8 +162,9 @@ export async function cleanDatabase(
 						const t = list[Number(i)];
 						if (!t) continue;
 						await c.query(`delete from ${t.qualified}`);
-						for (const seq of t.sequences) await c.query(`alter sequence ${seq} restart`);
 					}
+					// an empty table's sequence too: a rolled-back or deleted insert still advanced it
+					if (sequences.length > 0) await c.query(RESTART_USED_SEQUENCES, [sequences]);
 					await c.query("commit");
 				} catch (err) {
 					await c.query("rollback").catch(() => {});

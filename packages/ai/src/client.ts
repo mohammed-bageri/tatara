@@ -46,6 +46,10 @@ export interface GenerateOptions<N extends string = string> {
 	maxTokens?: number;
 	/** Gemini thinking budget in tokens, over the provider's `thinkingBudget`; others ignore it */
 	thinkingBudget?: number;
+	/** Per-attempt request timeout in milliseconds */
+	timeout?: number;
+	/** Cancels the call, including retries and the fallback */
+	signal?: AbortSignal;
 }
 
 export interface AIResponse<N extends string = string> {
@@ -56,6 +60,8 @@ export interface AIResponse<N extends string = string> {
 	usage?: AIUsage;
 	/** From the pricing table; null when the model has no price or no usage was reported */
 	costUsd: number | null;
+	/** The provider's stop reason as reported, e.g. "STOP" (Gemini) or "stop" (OpenAI) */
+	finishReason?: string;
 	raw: unknown;
 }
 
@@ -71,12 +77,18 @@ export interface AISchema<T> {
 export interface EmbedOptions<N extends string = string> {
 	provider?: N;
 	dimensions?: number;
+	/** Per-attempt request timeout in milliseconds */
+	timeout?: number;
+	/** Cancels the call, including retries */
+	signal?: AbortSignal;
 }
 
 export interface AIEmbeddings<N extends string = string> {
 	embeddings: number[][];
 	provider: N;
 	model: string | undefined;
+	usage?: AIUsage;
+	costUsd: number | null;
 }
 
 export interface AI<N extends string = string> {
@@ -149,13 +161,20 @@ export function createAI<const P extends AIProviders>(config: AIConfig<P>): AI<P
 		return provider;
 	};
 
-	async function attempt<T>(name: string, provider: AIProvider, fn: () => Promise<T>): Promise<T> {
+	async function attempt<T>(
+		name: string,
+		provider: AIProvider,
+		fn: () => Promise<T>,
+		signal?: AbortSignal,
+	): Promise<T> {
 		let error: unknown;
 		for (let i = 0; i <= retryDelays.length; i++) {
 			try {
 				return await fn();
 			} catch (e) {
 				error = e;
+				// the caller gave up: no retry, no fallback, their abort reason as is
+				if (signal?.aborted) throw signal.reason;
 				if (i === retryDelays.length || !isTransientError(e)) break;
 				await new Promise((resolve) => setTimeout(resolve, retryDelays[i]));
 			}
@@ -189,11 +208,17 @@ export function createAI<const P extends AIProviders>(config: AIConfig<P>): AI<P
 			const request: AIRequest = { ...rest, prompt };
 			if (model !== undefined && name === first) request.model = model;
 			try {
-				const result = await attempt(name, provider, () => provider.generate(request));
+				const result = await attempt(
+					name,
+					provider,
+					() => provider.generate(request),
+					options.signal,
+				);
 				return {
 					text: result.text,
 					provider: name as N,
 					model: result.model,
+					...(result.finishReason === undefined ? {} : { finishReason: result.finishReason }),
 					...(result.usage ? { usage: result.usage } : {}),
 					costUsd: result.usage
 						? estimateCostUsd(
@@ -232,6 +257,8 @@ export function createAI<const P extends AIProviders>(config: AIConfig<P>): AI<P
 		} catch (cause) {
 			throw new AIError("AI response was not the expected JSON", "INVALID_RESPONSE", {
 				provider: response.provider,
+				usage: response.usage,
+				costUsd: response.costUsd,
 				cause,
 			});
 		}
@@ -241,19 +268,27 @@ export function createAI<const P extends AIProviders>(config: AIConfig<P>): AI<P
 	async function embed(texts: string[], options: EmbedOptions<N> = {}): Promise<AIEmbeddings<N>> {
 		const name: string = options.provider ?? config.default;
 		const provider = usable(name);
-		const result = { provider: name as N, model: provider.embeddingModel };
-		if (texts.length === 0) return { ...result, embeddings: [] };
+		const model = provider.embeddingModel;
+		const result = { provider: name as N, model };
+		if (texts.length === 0) return { ...result, embeddings: [], costUsd: null };
 		const embedFn = provider.embed?.bind(provider);
 		if (!embedFn) {
 			throw new AIError(`AI provider "${name}" does not support embeddings`, "AI_ERROR", {
 				provider: name,
 			});
 		}
-		const dimensions = options.dimensions;
-		const embeddings = await attempt(name, provider, () =>
-			embedFn(texts, dimensions === undefined ? {} : { dimensions }),
+		const { provider: _, ...request } = options;
+		const { embeddings, usage } = await attempt(
+			name,
+			provider,
+			() => embedFn(texts, request),
+			options.signal,
 		);
-		return { ...result, embeddings };
+		const costUsd =
+			usage && model
+				? estimateCostUsd(pricing, model, usage.promptTokens, usage.completionTokens)
+				: null;
+		return { ...result, embeddings, ...(usage ? { usage } : {}), costUsd };
 	}
 
 	return { generateText, generateJson, embed, resetCooldowns: () => cooldownUntil.clear() };
