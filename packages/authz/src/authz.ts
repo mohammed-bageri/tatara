@@ -438,10 +438,10 @@ export function createAuthz<K extends string = string>(options: AuthzOptions) {
 		await refuseUnfitHolder(orgId, userId);
 		const added = await store.assignRole(orgId, userId, roleId, actorId);
 		await cache.invalidateMember(userId, orgId);
-		if (added && actorId) {
+		if (added) {
 			await audit({
 				orgId,
-				actorId,
+				actorId: actorId ?? SYSTEM_ACTOR,
 				targetUserId: userId,
 				changeType: "member_role_assigned",
 				after: { roleId, key: role.key },
@@ -518,15 +518,13 @@ export function createAuthz<K extends string = string>(options: AuthzOptions) {
 			expiresAt: input.expiresAt ?? null,
 		});
 		await cache.invalidateMember(userId, orgId);
-		if (actorId) {
-			await audit({
-				orgId,
-				actorId,
-				targetUserId: userId,
-				changeType: "overlay_granted",
-				after: { id, ...grant, effect: input.effect },
-			});
-		}
+		await audit({
+			orgId,
+			actorId: actorId ?? SYSTEM_ACTOR,
+			targetUserId: userId,
+			changeType: "overlay_granted",
+			after: { id, ...grant, effect: input.effect },
+		});
 		return id;
 	}
 

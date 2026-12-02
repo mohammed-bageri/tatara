@@ -385,3 +385,16 @@ describe("addOverlay", () => {
 		).rejects.toThrow(/cannot hold/);
 	});
 });
+
+describe("audit without an actor", () => {
+	it("records grants made with no acting user as the system", async () => {
+		const admin = await systemRoleId("admin");
+		await authz.assignRole(null, "org1", "u-cli", admin);
+		const [latest] = await authz.listAudit("org1", 1);
+		expect(latest).toMatchObject({
+			actorId: "system",
+			targetUserId: "u-cli",
+			changeType: "member_role_assigned",
+		});
+	});
+});

@@ -400,7 +400,12 @@ describe("authorizationRoutes", () => {
 		).json()) as {
 			data: { changeType: string }[];
 		};
-		expect(audit.data.map((a) => a.changeType)).toEqual(["member_role_assigned", "role_created"]);
+		// the last is the setup's grant of admin to admin-1, made by the system
+		expect(audit.data.map((a) => a.changeType)).toEqual([
+			"member_role_assigned",
+			"role_created",
+			"member_role_assigned",
+		]);
 	});
 
 	it("needs member:assign-roles and member:grant, not member:update, to hand out access", async () => {
