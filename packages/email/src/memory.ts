@@ -52,9 +52,13 @@ export function memoryEmailQueueStore(): EmailQueueStore & {
 				});
 			return due.map((j) => ({ ...j }));
 		},
-		async update(id, patch) {
+		async update(id, patch, lease) {
 			const job = jobs.get(id);
-			if (job) Object.assign(job, patch);
+			if (!job) return false;
+			if (lease && (job.status !== "processing" || job.claimedUntil?.getTime() !== lease.getTime()))
+				return false;
+			Object.assign(job, patch);
+			return true;
 		},
 		async updateWhere(filter, from, patch) {
 			let n = 0;

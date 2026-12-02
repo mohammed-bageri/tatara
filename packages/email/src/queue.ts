@@ -5,7 +5,7 @@
  */
 import type { CoreLogger } from "@tatara/core";
 import { layoutLabels } from "./layout.ts";
-import type { Mailer } from "./mailer.ts";
+import type { Mailer, SentEmail } from "./mailer.ts";
 import { hashVariables } from "./placeholders.ts";
 import type { SuppressionList } from "./suppression.ts";
 import { type EmailDefinition, renderEmail } from "./templates.ts";
@@ -94,7 +94,11 @@ export interface EmailQueueStore {
 	 * attempt that crashed.
 	 */
 	claimDue(now: Date, limit: number, leaseUntil: Date): Promise<EmailJob[]>;
-	update(id: string, patch: EmailJobPatch): Promise<void>;
+	/**
+	 * Patches the job; whether it did. With `lease`, only while the job is still "processing" with
+	 * `claimedUntil` equal to it: a worker whose lease was taken over must not touch the job.
+	 */
+	update(id: string, patch: EmailJobPatch, lease?: Date): Promise<boolean>;
 	/** patches the matching jobs whose status is in `from`; how many */
 	updateWhere(
 		filter: EmailJobFilter,
@@ -240,17 +244,21 @@ export function createEmailQueue(options: EmailQueueOptions) {
 		return { status: "created", jobId: id } as const;
 	}
 
+	/** `job.claimedUntil` is the worker's lease: every status change is conditional on it */
 	async function send(job: EmailJob): Promise<void> {
 		const at = now();
+		const lease = job.claimedUntil ?? undefined;
+		const lost = (status: string) =>
+			logger.warn({ jobId: job.id, status }, "email lease lost: another worker owns the job");
 		// reclaimed after crashing on its last attempt: never sent, it ends here
 		if (job.attempts >= job.maxAttempts) {
 			const lastError = "lease expired: the worker stopped mid-send";
-			await store.update(job.id, {
-				status: "failed",
-				lastError,
-				updatedAt: at,
-				claimedUntil: null,
-			});
+			const updated = await store.update(
+				job.id,
+				{ status: "failed", lastError, updatedAt: at, claimedUntil: null },
+				lease,
+			);
+			if (!updated) return lost("failed");
 			await store.log({
 				orgId: job.orgId,
 				jobId: job.id,
@@ -266,16 +274,24 @@ export function createEmailQueue(options: EmailQueueOptions) {
 			logger.error({ jobId: job.id, attempts: job.attempts }, "email failed for good");
 			throw new Error(lastError);
 		}
+		let sent: SentEmail;
+		let subject: string;
 		try {
 			const reason = await options.suppressions?.reason(job.orgId, job.recipient);
-			if (reason) {
-				await store.update(job.id, {
-					status: "cancelled",
-					lastError: `suppressed: ${reason}`,
-					processedAt: at,
-					updatedAt: at,
-					claimedUntil: null,
-				});
+			// an unsubscribe only stops mail that carries the link; bounces and complaints stop all
+			if (reason && (reason !== "unsubscribed" || job.unsubscribeLink)) {
+				const updated = await store.update(
+					job.id,
+					{
+						status: "cancelled",
+						lastError: `suppressed: ${reason}`,
+						processedAt: at,
+						updatedAt: at,
+						claimedUntil: null,
+					},
+					lease,
+				);
+				if (!updated) lost("cancelled");
 				return;
 			}
 			let unsubscribeUrl: string | undefined;
@@ -290,14 +306,14 @@ export function createEmailQueue(options: EmailQueueOptions) {
 			if (!content) throw new Error(`Template not found: ${job.templateKey}`);
 			if (!content.html && !content.text)
 				throw new Error(`Template ${job.templateKey} rendered no html or text`);
-			const subject = job.subjectOverride || content.subject;
+			subject = job.subjectOverride || content.subject;
 			const label =
 				options.unsubscribe?.label?.(job.language) ?? layoutLabels(job.language).unsubscribe;
 			const text =
 				content.text && unsubscribeUrl
 					? `${content.text}\n\n${label}: ${unsubscribeUrl}`
 					: content.text;
-			const sent = await options.mailer.send({
+			sent = await options.mailer.send({
 				to: job.recipient,
 				subject,
 				...(content.html ? { html: content.html } : {}),
@@ -306,37 +322,19 @@ export function createEmailQueue(options: EmailQueueOptions) {
 				...(headers ? { headers } : {}),
 				variables: { [jobIdVariable]: job.id },
 			});
-			await store.update(job.id, {
-				status: "sent",
-				attempts: job.attempts + 1,
-				processedAt: at,
-				updatedAt: at,
-				claimedUntil: null,
-			});
-			await store.log({
-				orgId: job.orgId,
-				jobId: job.id,
-				templateKey: job.templateKey,
-				recipient: job.recipient,
-				subject,
-				status: "sent",
-				providerMessageId: sent.id,
-				variablesHash: hashVariables(job.variables),
-				errorMessage: null,
-				sentAt: at,
-			});
-			logger.info({ jobId: job.id, templateKey: job.templateKey }, "email sent");
 		} catch (error) {
 			const message = error instanceof Error ? error.message : String(error);
 			const attempts = job.attempts + 1;
 			if (attempts >= job.maxAttempts) {
-				await store.update(job.id, {
-					status: "failed",
-					lastError: message,
-					attempts,
-					updatedAt: at,
-					claimedUntil: null,
-				});
+				const updated = await store.update(
+					job.id,
+					{ status: "failed", lastError: message, attempts, updatedAt: at, claimedUntil: null },
+					lease,
+				);
+				if (!updated) {
+					lost("failed");
+					throw error;
+				}
 				await store.log({
 					orgId: job.orgId,
 					jobId: job.id,
@@ -352,18 +350,58 @@ export function createEmailQueue(options: EmailQueueOptions) {
 				logger.error({ jobId: job.id, attempts, err: message }, "email failed for good");
 			} else {
 				const delay = backoff[Math.min(attempts - 1, backoff.length - 1)]!;
-				await store.update(job.id, {
-					status: "pending",
-					lastError: message,
-					attempts,
-					nextAttemptAt: new Date(at.getTime() + delay),
-					updatedAt: at,
-					claimedUntil: null,
-				});
-				logger.warn({ jobId: job.id, attempts, err: message }, "email failed, will retry");
+				const updated = await store.update(
+					job.id,
+					{
+						status: "pending",
+						lastError: message,
+						attempts,
+						nextAttemptAt: new Date(at.getTime() + delay),
+						updatedAt: at,
+						claimedUntil: null,
+					},
+					lease,
+				);
+				if (updated)
+					logger.warn({ jobId: job.id, attempts, err: message }, "email failed, will retry");
+				else lost("pending");
 			}
 			throw error;
 		}
+		// sent: a bookkeeping error from here on is logged, never retried (that would resend it)
+		try {
+			const updated = await store.update(
+				job.id,
+				{
+					status: "sent",
+					attempts: job.attempts + 1,
+					processedAt: at,
+					updatedAt: at,
+					claimedUntil: null,
+				},
+				lease,
+			);
+			if (!updated) lost("sent");
+		} catch (err) {
+			logger.error({ jobId: job.id, err }, "email sent, but marking it sent failed");
+		}
+		try {
+			await store.log({
+				orgId: job.orgId,
+				jobId: job.id,
+				templateKey: job.templateKey,
+				recipient: job.recipient,
+				subject,
+				status: "sent",
+				providerMessageId: sent.id,
+				variablesHash: hashVariables(job.variables),
+				errorMessage: null,
+				sentAt: at,
+			});
+		} catch (err) {
+			logger.error({ jobId: job.id, err }, "email sent, but logging the send failed");
+		}
+		logger.info({ jobId: job.id, templateKey: job.templateKey }, "email sent");
 	}
 
 	return {
@@ -411,11 +449,36 @@ export function createEmailQueue(options: EmailQueueOptions) {
 			try {
 				const at = now();
 				const jobs = await store.claimDue(at, input.limit ?? 50, new Date(at.getTime() + leaseMs));
+				// the lease this worker holds on each batch job not yet worked on
+				const held = new Map<string, Date>();
+				for (const job of jobs)
+					held.set(job.id, job.claimedUntil ?? new Date(at.getTime() + leaseMs));
+				// renews the leases once half spent, so a slow batch keeps its later jobs
+				async function renew() {
+					const t = now();
+					const leaseUntil = new Date(t.getTime() + leaseMs);
+					for (const [id, until] of held) {
+						if (until.getTime() - t.getTime() > leaseMs / 2) continue;
+						try {
+							if (await store.update(id, { claimedUntil: leaseUntil, updatedAt: t }, until))
+								held.set(id, leaseUntil);
+							else held.delete(id);
+						} catch (err) {
+							// unsure whether it's still ours: leave it to be reclaimed rather than risk a resend
+							held.delete(id);
+							logger.warn({ jobId: id, err }, "email lease renewal failed");
+						}
+					}
+				}
 				let processed = 0;
 				let failed = 0;
 				for (const job of jobs) {
+					await renew();
+					const lease = held.get(job.id);
+					if (!lease) continue;
+					held.delete(job.id);
 					try {
-						await send(job);
+						await send({ ...job, claimedUntil: lease });
 						processed++;
 					} catch {
 						failed++;

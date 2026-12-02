@@ -91,7 +91,13 @@ function setup(
 ) {
 	const memory = memoryNotificationStore();
 	const store = overrides.crash ? crashOnce(memory, overrides.crash) : memory;
-	const emails: { to: string; subject: string; idempotencyKey?: string }[] = [];
+	const emails: {
+		to: string;
+		subject: string;
+		idempotencyKey?: string;
+		orgId?: string;
+		language?: string;
+	}[] = [];
 	const inApp: { userId: string; title: string; body?: string; idempotencyKey: string }[] = [];
 	const texts: string[] = [];
 	const pushes: string[][] = [];
@@ -125,7 +131,13 @@ function setup(
 				emails.push({
 					to: message.to,
 					subject: message.subject,
-					...(options ? { idempotencyKey: options.idempotencyKey } : {}),
+					...(options
+						? {
+								idempotencyKey: options.idempotencyKey,
+								orgId: options.orgId,
+								language: options.language,
+							}
+						: {}),
 				});
 			},
 		},
@@ -171,7 +183,10 @@ describe("notify", () => {
 			["u1", "Invoice INV-1 paid"],
 			["u2", "تم دفع INV-1"],
 		]);
-		expect(t.emails.map((e) => e.to).sort()).toEqual(["u1@x", "u2@x"]);
+		expect(t.emails.map((e) => [e.to, e.orgId, e.language]).sort()).toEqual([
+			["u1@x", "o1", "en"],
+			["u2@x", "o1", "ar"],
+		]);
 		expect(t.texts).toHaveLength(2);
 		expect(t.pushes).toEqual([["tok-1"]]);
 	});
@@ -513,5 +528,37 @@ describe("delivery modes", () => {
 				logger,
 			}),
 		).toThrow(/needs a store with claimPending\(\) and markSent\(\)/);
+	});
+});
+
+describe("notify's job payload", () => {
+	it("is the parsed data, not the raw input", async () => {
+		const reminder = defineNotification({
+			name: "billing.reminder",
+			description: "A reminder",
+			schema: z.object({ invoice: z.string().trim(), days: z.number().default(7) }),
+			channels: ["in-app"],
+			inApp: ({ invoice }) => ({ title: invoice }),
+		});
+		const enqueue = vi.fn(async (_topic: string, _data: unknown) => "job-1");
+		const notifier = createNotifier({
+			notifications: [reminder],
+			store: memoryNotificationStore(),
+			enqueue,
+			recipients: { role: async () => [], permission: async () => [] },
+			contact: async () => null,
+			logger,
+		});
+		await notifier.notify({
+			orgId: "o1",
+			to: { user: "u1" },
+			notification: "billing.reminder",
+			data: { invoice: "  INV-1 " } as never,
+		});
+		expect(enqueue).toHaveBeenCalledWith(
+			expect.any(String),
+			expect.objectContaining({ data: { invoice: "INV-1", days: 7 } }),
+			expect.anything(),
+		);
 	});
 });
