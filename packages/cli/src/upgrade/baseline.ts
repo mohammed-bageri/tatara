@@ -59,6 +59,14 @@ export function compareVersions(a: string, b: string): number {
 	return 0;
 }
 
+/** A plain release number: anything else (git URL, path, alias) would make npx run other code. */
+const SEMVER = /^\d+\.\d+\.\d+$/;
+
+function assertReleaseVersion(version: string): void {
+	if (!SEMVER.test(version))
+		throw new Error(`refusing to render "${version}": not a @tatara/cli release number`);
+}
+
 /** Published @tatara/cli versions, without prereleases such as 0.0.0-stage. */
 export async function releasedVersions(): Promise<string[]> {
 	const res = await fetch("https://registry.npmjs.org/@tatara%2fcli");
@@ -91,6 +99,7 @@ export function renderTarget(base: string, config: ProjectConfig): string {
 
 /** What `@tatara/cli@<version> new` writes for these options (not installed, not formatted). */
 export async function renderRelease(version: string, config: ProjectConfig): Promise<string> {
+	assertReleaseVersion(version);
 	const dir = renderTarget(await mkdtemp(join(tmpdir(), `tatara-${version}-`)), config);
 	const res = await x(
 		"npx",
@@ -172,6 +181,7 @@ export async function releaseBaseline(
 		cacheDir?: string;
 	} = {},
 ): Promise<FileHashes> {
+	assertReleaseVersion(version);
 	const cacheDir = opts.cacheDir ?? defaultCacheDir();
 	const biome = opts.formatWith ? await appBiome(opts.formatWith) : undefined;
 	const cacheFile = join(cacheDir, `${baselineCacheKey(version, config, biome)}.json`);
@@ -233,23 +243,32 @@ export function createBaseline(project: Project, deps?: Partial<BaselineDeps>): 
 		}
 		return hashes;
 	};
-	const others = () => {
+	// tatara.json is app-controlled: only versions the registry lists are ever passed to npx
+	const published = () => {
 		listed ??= resolved.releasedVersions().then(
-			(all) =>
-				all
-					.filter(
-						(v) =>
-							!first.includes(v) &&
-							compareVersions(v, from) >= 0 &&
-							compareVersions(v, resolved.cliVersion) <= 0,
-					)
-					.sort((a, b) => compareVersions(b, a)),
+			(all) => all.filter((v) => SEMVER.test(v)),
 			(error: unknown) => {
 				listError = firstLine(error);
 				return [];
 			},
 		);
 		return listed;
+	};
+	/** Version batches to render, in order: the app's own releases, then the rest newest first. */
+	const batches = async (): Promise<string[][]> => {
+		const all = await published();
+		const own = first.filter((v) => all.includes(v));
+		const rest = all
+			.filter(
+				(v) =>
+					!own.includes(v) &&
+					compareVersions(v, from) >= 0 &&
+					compareVersions(v, resolved.cliVersion) <= 0,
+			)
+			.sort((a, b) => compareVersions(b, a));
+		const out = own.length > 0 ? [own] : [];
+		for (let i = 0; i < rest.length; i += CONCURRENCY) out.push(rest.slice(i, i + CONCURRENCY));
+		return out;
 	};
 	const matches = async (versions: string[], path: string, hash: string) =>
 		(await Promise.all(versions.map(load))).some((files) => files[path] === hash);
@@ -258,11 +277,7 @@ export function createBaseline(project: Project, deps?: Partial<BaselineDeps>): 
 		async isUnchanged(path, content) {
 			const hash = hashContent(content);
 			if (recorded[path] === hash) return true;
-			if (await matches(first, path, hash)) return true;
-			const rest = await others();
-			for (let i = 0; i < rest.length; i += CONCURRENCY) {
-				if (await matches(rest.slice(i, i + CONCURRENCY), path, hash)) return true;
-			}
+			for (const batch of await batches()) if (await matches(batch, path, hash)) return true;
 			return false;
 		},
 		problems() {
