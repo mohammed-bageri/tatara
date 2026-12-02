@@ -1,22 +1,9 @@
-import { existsSync, readFileSync } from "node:fs";
-import { join } from "node:path";
 import { x } from "tinyexec";
+import { binEntry } from "./bin.ts";
 
-/**
- * The app's installed Biome as a JS entry run with this Node: node_modules/.bin/biome is a
- * `biome.cmd` shim on Windows, which can't be spawned directly.
- */
+/** The app's installed Biome as a JS entry run with this Node (see binEntry). */
 export function biomeEntry(appRoot: string): string | undefined {
-	const dir = join(appRoot, "node_modules", "@biomejs", "biome");
-	const pkgFile = join(dir, "package.json");
-	if (!existsSync(pkgFile)) return undefined;
-	const { bin } = JSON.parse(readFileSync(pkgFile, "utf8")) as {
-		bin?: string | Record<string, string>;
-	};
-	const rel = typeof bin === "string" ? bin : bin?.biome;
-	if (!rel) return undefined;
-	const entry = join(dir, rel);
-	return existsSync(entry) ? entry : undefined;
+	return binEntry(appRoot, "@biomejs/biome", "biome");
 }
 
 /** Runs the Biome installed in `appRoot` with `args` in `cwd`; undefined when it isn't installed. */

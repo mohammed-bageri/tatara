@@ -107,6 +107,10 @@ export const base: Feature = {
 	],
 };
 
+// cache mounts keep pnpm (fetched by corepack) and the package store out of the layers
+const COREPACK_CACHE = "--mount=type=cache,id=corepack,target=/root/.cache/node/corepack";
+const PNPM_CACHE = `${COREPACK_CACHE} --mount=type=cache,id=pnpm-store,target=/root/.local/share/pnpm/store --mount=type=cache,id=pnpm-cache,target=/root/.cache/pnpm`;
+
 export const pnpm: Feature = {
 	id: "pm-pnpm",
 	kind: "base",
@@ -118,20 +122,18 @@ export const pnpm: Feature = {
 			slot: "docker-build",
 			content: [
 				"COPY package.json pnpm-lock.yaml pnpm-workspace.yaml ./",
-				"RUN --mount=type=cache,id=pnpm-store,target=/root/.local/share/pnpm/store --mount=type=cache,id=pnpm-cache,target=/root/.cache/pnpm pnpm install --frozen-lockfile",
+				`RUN ${PNPM_CACHE} pnpm install --frozen-lockfile`,
 				"COPY . .",
-				"RUN pnpm run build",
+				`RUN ${COREPACK_CACHE} pnpm run build`,
 			].join("\n"),
 		},
 		{
 			file: "Dockerfile",
-			slot: "docker-runtime",
+			slot: "docker-deps",
 			order: 0,
 			content: [
 				"COPY package.json pnpm-lock.yaml pnpm-workspace.yaml ./",
-				"# cache mounts keep the package store out of the image",
-				"RUN --mount=type=cache,id=pnpm-store,target=/root/.local/share/pnpm/store --mount=type=cache,id=pnpm-cache,target=/root/.cache/pnpm pnpm install --frozen-lockfile --prod",
-				"COPY --from=build /app/dist ./dist",
+				`RUN ${PNPM_CACHE} pnpm install --frozen-lockfile --prod --prefer-offline`,
 			].join("\n"),
 		},
 		{
@@ -166,12 +168,11 @@ export const npm: Feature = {
 		},
 		{
 			file: "Dockerfile",
-			slot: "docker-runtime",
+			slot: "docker-deps",
 			order: 0,
 			content: [
 				"COPY package.json package-lock.json ./",
-				"RUN --mount=type=cache,target=/root/.npm npm ci --omit=dev",
-				"COPY --from=build /app/dist ./dist",
+				"RUN --mount=type=cache,target=/root/.npm npm ci --omit=dev --prefer-offline",
 			].join("\n"),
 		},
 		{
@@ -206,12 +207,11 @@ export const bun: Feature = {
 		},
 		{
 			file: "Dockerfile",
-			slot: "docker-runtime",
+			slot: "docker-deps",
 			order: 0,
 			content: [
 				"COPY package.json bun.lock ./",
 				"RUN --mount=type=cache,target=/root/.bun/install/cache bun install --frozen-lockfile --production",
-				"COPY --from=build /app/dist ./dist",
 			].join("\n"),
 		},
 		{

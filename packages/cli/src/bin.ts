@@ -10,6 +10,7 @@ import { dev } from "./commands/dev.ts";
 import { doctor, printDoctor } from "./commands/doctor.ts";
 import { EjectError, eject } from "./commands/eject.ts";
 import { newApp } from "./commands/new.ts";
+import { removeAddons } from "./commands/remove.ts";
 import { listRoutes, printRoutes } from "./commands/routes.ts";
 import { printStatus, status } from "./commands/status.ts";
 import { sync } from "./commands/sync.ts";
@@ -204,6 +205,28 @@ program
 		for (const file of report.merge) console.log(`  ${pc.yellow("merge by hand")} ${file}`);
 		for (const note of report.notes) console.log(pc.dim(note));
 		if (!(await verify(loadProject()))) process.exitCode = 1;
+	});
+
+program
+	.command("remove <addons...>")
+	.description(
+		"Remove add-ons: their unchanged files, their lines in shared files, packages, env and services",
+	)
+	.option("--dry-run", "show what would change without writing")
+	.action(async (addons: string[], flags: { dryRun?: boolean }) => {
+		const report = await removeAddons(loadProject(), addons, { dryRun: flags.dryRun });
+		const would = flags.dryRun ? "would " : "";
+		console.log(pc.green(`${would}remove ${report.removed.join(", ")}`));
+		for (const file of report.deleted) console.log(`  ${pc.red("✖")} ${file}`);
+		for (const file of [...report.written, ...report.edited])
+			console.log(`  ${pc.green("✔")} ${file}`);
+		for (const file of report.manual) console.log(`  ${pc.yellow("remove by hand")} ${file}`);
+		if (report.packages.length > 0) console.log(pc.dim(`packages: ${report.packages.join(", ")}`));
+		if (report.env.length > 0) console.log(pc.dim(`env: ${report.env.join(", ")}`));
+		if (report.services.length > 0)
+			console.log(pc.dim(`compose services: ${report.services.join(", ")}`));
+		for (const note of report.notes) console.log(pc.dim(note));
+		if (!flags.dryRun && !(await verify(loadProject()))) process.exitCode = 1;
 	});
 
 program

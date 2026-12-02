@@ -950,6 +950,27 @@ async function runScenario(
 				if (!added.addons.includes("cache"))
 					throw new Error("tatara add jobs didn't bring the cache");
 			})) &&
+			(await step("tatara remove", async () => {
+				// the inverse of add: what add brought, else a leaf add-on the scenario has
+				const config = () =>
+					JSON.parse(readFileSync(join(dir, "tatara.json"), "utf8")) as { addons: string[] };
+				const added = !s.addons.includes("jobs") && config().addons.includes("jobs");
+				const leaf = ["storage", "observability", "i18n", "ai"].find((a) =>
+					s.addons.includes(a as never),
+				);
+				const targets = added ? ["jobs", "cache"] : leaf ? [leaf] : [];
+				if (targets.length === 0) return "skipped";
+				const dry = await sh(tatara, ["remove", ...targets, "--dry-run"], "remove-dry");
+				if (!config().addons.includes(targets[0] as string))
+					throw new Error(`--dry-run changed tatara.json:\n${dry.slice(-600)}`);
+				// runs the app's verify after removing
+				const out = await sh(tatara, ["remove", ...targets], "remove");
+				const left = config().addons.filter((a) => targets.includes(a));
+				if (left.length > 0) throw new Error(`still has ${left.join(", ")}:\n${out.slice(-600)}`);
+				if (out.includes("remove by hand"))
+					throw new Error(`unchanged files left to remove by hand:\n${out.slice(-1200)}`);
+				return targets.join(", ");
+			})) &&
 			(await step("generators", async () => {
 				const made: string[] = [];
 				for (const g of GENERATORS) {

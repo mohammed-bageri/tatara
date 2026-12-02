@@ -275,6 +275,35 @@ describe("renderApp", () => {
 		expect(temporal).toMatch(
 			/ARG NODE_IMAGE=node:24-alpine\n.*\nARG NODE_IMAGE=node:24-slim\nFROM/,
 		);
+		expect(temporal).toContain('-path "*/@temporalio/core-bridge/releases/*" -prune');
+		expect(alpine).not.toContain("core-bridge");
+	});
+
+	it.each(["pnpm", "npm", "bun"] as const)(
+		"ships only production dependencies and dist on the plain Node image (%s)",
+		async (packageManager) => {
+			const dockerfile = (await app({ packageManager })).get("Dockerfile") ?? "";
+			const runtime = dockerfile.slice(dockerfile.indexOf("FROM ${NODE_IMAGE} AS runtime"));
+			const deps = dockerfile.slice(
+				dockerfile.indexOf("FROM base AS deps"),
+				dockerfile.indexOf("FROM ${NODE_IMAGE} AS runtime"),
+			);
+			expect(deps).toMatch(/--prod\b|--omit=dev|--production/);
+			expect(runtime).toContain("COPY --from=deps /app/node_modules ./node_modules");
+			expect(runtime).toContain("COPY --from=build /app/dist ./dist");
+			expect(runtime).not.toMatch(/\b(pnpm|npm|bun) (install|ci)\b/);
+			expect(runtime).toContain("/ready");
+			expect(runtime.indexOf("USER node")).toBeLessThan(runtime.indexOf("CMD"));
+		},
+	);
+
+	it("keeps only the chosen database's Prisma query compiler", async () => {
+		const pg = (await app({ orm: "prisma" })).get("Dockerfile") ?? "";
+		const my = (await app({ orm: "prisma", database: "mysql" })).get("Dockerfile") ?? "";
+		expect(pg).toContain('! -name "*.postgresql.*" -delete');
+		expect(pg).not.toContain('"*.mysql.*"');
+		expect(my).toContain('! -name "*.mysql.*" -delete');
+		expect((await app({})).get("Dockerfile")).not.toContain("query_compiler");
 	});
 
 	it.each(["drizzle", "prisma"] as const)(
