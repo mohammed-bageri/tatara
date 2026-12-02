@@ -94,7 +94,7 @@ export interface EmailQueueStore {
 	 * attempt that crashed.
 	 */
 	claimDue(now: Date, limit: number, leaseUntil: Date): Promise<EmailJob[]>;
-	update(id: string, patch: EmailJobPatch): Promise<void>;
+	update(id: string, patch: EmailJobPatch, expectedClaimedUntil?: Date | null): Promise<boolean>;
 	/** patches the matching jobs whose status is in `from`; how many */
 	updateWhere(
 		filter: EmailJobFilter,
@@ -428,11 +428,20 @@ export function createEmailQueue(options: EmailQueueOptions) {
 					try {
 						// Renew the lease before each job to prevent expiration on slow batches
 						const renewedLeaseUntil = new Date(now().getTime() + leaseMs);
-						await store.update(job.id, {
-							claimedUntil: renewedLeaseUntil,
-							updatedAt: now(),
-						});
-						await send(job);
+						const renewed = await store.update(
+							job.id,
+							{
+								claimedUntil: renewedLeaseUntil,
+								updatedAt: now(),
+							},
+							job.claimedUntil,
+						);
+						if (!renewed) {
+							// Another worker reclaimed this job; skip it
+							continue;
+						}
+						// Pass the renewed lease time for conditional updates
+						await send({ ...job, claimedUntil: renewedLeaseUntil });
 						processed++;
 					} catch {
 						failed++;

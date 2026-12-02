@@ -699,13 +699,13 @@ export const notifications: Feature = {
 			file: "src/modules/notifications/services/notifier.ts",
 			slot: "senders",
 			when: ["email"],
-			content: "email: { send: (message) => sendEmail(message) },",
+			content: "email: notificationEmailSender,",
 		},
 		{
 			file: "src/modules/notifications/services/notifier.ts",
 			slot: "imports",
 			when: ["email"],
-			content: 'import { sendEmail } from "#core/email/send";',
+			content: 'import { notificationEmailSender } from "#modules/notifications/services/email-sender";',
 		},
 		{
 			// an inbox belongs to the org the request acts in

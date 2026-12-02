@@ -19,9 +19,12 @@ import type { NotificationStore } from "./store.ts";
 /**
  * Passed with every send. `idempotencyKey` is `<notification id>:<channel>:<user id>`, the same on
  * every retry: hand it to a provider that dedupes on one, so an at-least-once resend isn't sent twice.
+ * Additional fields (orgId, language) are available for senders that need them (e.g. email queue).
  */
 export interface SendOptions {
 	idempotencyKey: string;
+	orgId?: string;
+	language?: string;
 }
 
 export interface SmsSender {
@@ -298,7 +301,11 @@ export function createNotifier<Names extends object = Record<string, unknown>>(
 		inApp: InAppContent | null,
 		logger: CoreLogger,
 	): Promise<"sent" | "skipped"> {
-		const sendOptions: SendOptions = { idempotencyKey: `${id}:${channel}:${job.userId}` };
+		const sendOptions: SendOptions = {
+			idempotencyKey: `${id}:${channel}:${job.userId}`,
+			orgId: job.orgId,
+			language,
+		};
 		const skip = (why: string) => {
 			logger.debug({ channel, userId: job.userId, why }, "notification channel skipped");
 			return "skipped" as const;
