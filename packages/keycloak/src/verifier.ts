@@ -7,6 +7,9 @@ export interface KeycloakClaims extends JWTPayload {
 	name?: string;
 	preferred_username?: string;
 	azp?: string;
+	/** set on client-credentials tokens (`clientId` before Keycloak 25) */
+	client_id?: string;
+	clientId?: string;
 	roles?: string[];
 	realm_access?: { roles?: string[] };
 	resource_access?: Record<string, { roles?: string[] }>;
@@ -50,6 +53,17 @@ export function keycloakVerifier(options: KeycloakVerifierOptions): KeycloakVeri
 			keys = source;
 		},
 	};
+}
+
+/**
+ * A client-credentials (service account) token: it names its client in `client_id` (`clientId`
+ * before Keycloak 25) and its user is `service-account-<client>`. `typ` and `azp` are on every
+ * access token, so they never decide this.
+ */
+export function isServiceAccount(claims: KeycloakClaims): boolean {
+	const client = claims.client_id ?? claims.clientId;
+	if (typeof client !== "string" || client === "") return false;
+	return claims.preferred_username?.toLowerCase() === `service-account-${client.toLowerCase()}`;
 }
 
 /** Realm roles, the `roles` claim, and the client roles for `audience`. */
