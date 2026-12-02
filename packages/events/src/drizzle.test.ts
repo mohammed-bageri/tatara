@@ -308,6 +308,26 @@ describe.skipIf(!DATABASE_URL)("the Drizzle Postgres store", () => {
 		expect(seen).toEqual([id]);
 	});
 
+	it("renews a running claim only for its holder, keeping it out of the retry sweep", async () => {
+		const store = drizzleEventStore<Executor>(db, { events, deliveries });
+		const { ev } = setup(store);
+		const eventId = await ev.emit(db, noteCreated, { payload: { noteId: "renew" } });
+		const claimedAt = new Date(Date.now() - 10 * 60_000);
+		const holder = randomUUID();
+		const id = await store.claimNewDelivery({
+			eventId,
+			subscriber: "notes.renewed",
+			token: holder,
+			now: claimedAt,
+		});
+		const claim = { id: id as string, token: holder };
+		const stale = { now: new Date(), staleBefore: new Date(Date.now() - 5 * 60_000) };
+		await store.renewDelivery?.({ ...claim, token: randomUUID() }, new Date());
+		expect(await store.dueDeliveries({ ...stale, limit: 100 })).toContain(id);
+		await store.renewDelivery?.(claim, new Date());
+		expect(await store.dueDeliveries({ ...stale, limit: 100 })).not.toContain(id);
+	});
+
 	it("works over tables with other column names", async () => {
 		const store = drizzleEventStore<Executor>(
 			db,

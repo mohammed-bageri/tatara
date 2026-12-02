@@ -111,7 +111,6 @@ export function drizzleEventStore<Executor = unknown>(
 	const due = ({ now, staleBefore }: DueFilter) =>
 		or(
 			and(eq(D.status, "failed"), lte(D.nextAttemptAt, now)),
-			and(eq(D.status, "pending"), lt(D.createdAt, staleBefore)),
 			and(eq(D.status, "running"), lt(D.claimedAt, staleBefore)),
 		);
 
@@ -190,6 +189,13 @@ export function drizzleEventStore<Executor = unknown>(
 				.where(and(eq(D.id, id), due(filter)))
 				.returning();
 			return row ? toDelivery(row) : null;
+		},
+
+		async renewDelivery(claim, now) {
+			await db
+				.update(deliveries)
+				.set({ claimedAt: now })
+				.where(and(eq(D.id, claim.id), eq(D.claimToken, claim.token)));
 		},
 
 		async settleDelivery(claim, outcome) {
