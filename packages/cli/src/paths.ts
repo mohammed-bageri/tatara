@@ -24,10 +24,13 @@ export function templateVersions(): Record<string, string> {
 }
 
 /** `TATARA_PACKAGE_SPECS='{"@tatara/core":"file:…"}'` installs local builds (e2e, bench). */
-function packageSpecOverride(pkg: string): string | undefined {
+export function localPackageSpecs(): Record<string, string> | undefined {
 	const raw = process.env.TATARA_PACKAGE_SPECS;
-	if (!raw) return undefined;
-	return (JSON.parse(raw) as Record<string, string>)[pkg];
+	return raw ? (JSON.parse(raw) as Record<string, string>) : undefined;
+}
+
+function packageSpecOverride(pkg: string): string | undefined {
+	return localPackageSpecs()?.[pkg];
 }
 
 export function versionOf(pkg: string): string {
