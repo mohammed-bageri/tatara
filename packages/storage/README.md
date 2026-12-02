@@ -16,11 +16,23 @@ interface Storage {
 	delete(key): Promise<void>; // a missing object is success
 	url(key, options?: number | { expiresInSeconds?, responseContentType?, responseContentDisposition? }): Promise<string>;
 	uploadUrl(key, options?: { expiresInSeconds?, contentType?, contentLength? }): Promise<string>;
-	list(prefix?): Promise<{ key; lastModified?; size? }[]>;
+	list(prefix?): Promise<{ key; lastModified?; size? }[]>; // deprecated: use objects()
 	copy(fromKey, toKey): Promise<void>;
 	ensureBucket?(): Promise<boolean>; // S3 and GCS drivers
+	// every tatara driver (optional on the interface, so an app's own Storage still compiles):
+	objects?(prefix?, { pageSize? }): AsyncIterable<StoredObject>;
+	listPage?(prefix?, { cursor?, limit? }): Promise<{ objects; cursor? }>;
+	stat?(key): Promise<{ size; contentType?; lastModified? } | null>;
+	getStream?(key, { start?, end? }?): Promise<ReadableStream<Uint8Array> | null>;
+	putStream?(key, body: ReadableStream | AsyncIterable<Uint8Array>, { contentType?, partSize? }?): Promise<{ size }>;
+	uploadForm?(key, { contentType, maxBytes, minBytes?, expiresInSeconds? }): Promise<{ url; fields; expiresAt }>;
 }
 ```
+
+`for await (const o of storage.objects("orgs/1/"))` lists a page at a time; `listObjects(storage, prefix)`
+does the same for any `Storage`, falling back to `list()`. `putStream` sends bodies of unknown length:
+S3 in multipart parts (a plain PUT when it fits in one), GCS as a resumable upload. `Readable` from
+`node:stream` is an `AsyncIterable`; `Readable.fromWeb(await storage.getStream(key))` goes the other way.
 
 One instance is one bucket. Keys are relative paths (`assertKey` rejects `..`, backslashes, NUL
 and absolute paths). Public and private objects share the bucket and differ by key prefix
@@ -50,17 +62,69 @@ export const storage = s3Storage({
 sent only when required, since MinIO rejects presigned PUTs carrying the SDK's default CRC32.
 
 ```ts
-import { Storage as Gcs } from "@google-cloud/storage";
-import { gcsClientOptions, gcsStorage } from "@tatara/storage/gcs";
+import { gcsClient, gcsStorage } from "@tatara/storage/gcs";
 
 export const storage = gcsStorage({
-	client: new Gcs(gcsClientOptions({ projectId: env.GCS_PROJECT_ID, keyFile: env.GCS_KEY_FILE, credentials: env.GCS_CREDENTIALS })),
-	bucket: env.STORAGE_BUCKET,
+	// imports @google-cloud/storage only here, so apps not on GCS need not install it
+	client: await gcsClient({ projectId: env.GCS_PROJECT_ID, keyFile: env.GCS_KEY_FILE, credentials: env.GCS_CREDENTIALS }),
+	bucket: env.GCS_BUCKET,
 });
 ```
 
 The GCS driver signs v4 URLs; an upload's length is bound as a `content-length` extension header.
 `localStorage(dir)` writes files under `dir` and returns `file://` URLs, for development and tests.
+
+## Direct uploads
+
+The S3 and GCS drivers (`BucketStorage`) let the client send files straight to storage.
+
+- **Form uploads** (`uploadForm`; S3 presigned POST, GCS v4 signed policy): the policy carries
+  `content-length-range` and the exact `Content-Type`, so storage refuses a bigger file or another
+  type. The client POSTs `multipart/form-data` with every `fields` entry, then the file as `file`.
+  S3 needs `@aws-sdk/s3-presigned-post` installed.
+- **Large files** (`createMultipartUpload`): S3 returns `{ protocol: "s3-multipart", uploadId }`; the
+  client PUTs each part (≥ 5 MiB but the last) to `partUrl(key, uploadId, n)`, keeps each `ETag`, and
+  the server calls `completeMultipartUpload(key, uploadId, parts)`. GCS returns
+  `{ protocol: "gcs-resumable", url }`; the client PUTs chunks with `Content-Range` to `url`, and
+  `completeMultipartUpload` checks the object exists. `abortMultipartUpload` frees an unfinished one.
+  Configure bucket CORS to expose `ETag` for browser multipart uploads.
+
+Then **finalize**: the signed limits bind what the client declares, not what the bytes are.
+
+```ts
+import { createUploadForm, finalizeUpload, type UploadPolicy } from "@tatara/storage";
+
+const AVATAR: UploadPolicy = {
+	allowedTypes: ["image/png", "image/jpeg", "image/webp", "image/svg+xml"],
+	maxBytes: 2 * 1024 * 1024,
+	maxImageDimensions: { width: 4096, height: 4096 },
+	svg: { sanitize: false }, // the default: reject, never rewrite
+};
+const form = await createUploadForm(storage, key, AVATAR, { contentType: body.contentType });
+// …the client uploads, then tells the server:
+const result = await finalizeUpload(storage, key, AVATAR, { declaredType: body.contentType });
+if (!result.ok) throw new AppError(400, result.code, result.error); // the object is already deleted
+```
+
+`finalizeUpload` reads the stored size (refusing an oversized object without downloading it), then
+the first 64 KiB: it detects the type from magic bytes, checks it is allowed and matches the declared
+type, reads image dimensions and checks SVGs whole. A failing object is deleted
+(`deleteOnFailure: false` keeps it); a sanitized SVG replaces the upload.
+
+## Content validation
+
+- `detectFileType(bytes)`: `{ mime, extension }` from the file signature (PNG, JPEG, GIF, WebP, BMP,
+  TIFF, ICO, AVIF/HEIC, PDF, ZIP and DOCX/XLSX/PPTX, OLE, RAR, 7z, gzip, MP4/MOV, WebM/MKV, AVI, WAV,
+  MP3, Ogg, FLAC, executables, SVG), `text/plain` for UTF-8 text, else null. `typeMatches(detected,
+  declared)` knows which declared types the bytes cannot tell apart (CSV is `text/plain`).
+- `imageDimensions(bytes)`: width and height of PNG, GIF, JPEG, WebP and BMP.
+- `validateSvg(bytes, { sanitize? })`: UTF-8 only, strict XML, no DOCTYPE/entities/CDATA, and an
+  allowlist of static-drawing elements, attributes and CSS (no script, foreignObject, iframe, object,
+  base, meta, link, style sheets, animation, event handlers, external or `javascript:` URLs; `data:`
+  only for PNG/JPEG/WebP `<image>`s). It rejects by default; `sanitize: true` drops what is not
+  allowed and returns the rest (`removed` lists what went). Malformed XML is always rejected. Serve
+  SVGs as `image/svg+xml; charset=utf-8` and, from a shared domain, as `attachment`.
+- `validateUploadContent(bytes, policy, { declaredType?, size? })`: all of the above for a policy.
 
 ## Upload keys
 
@@ -84,6 +148,15 @@ export const keys = uploadKeys<UploadContext>({
 	publicPrefix: env.STORAGE_PUBLIC_PREFIX, // handlers get it as `pub`; default "public"
 });
 await keys.generate(orgId, { type: "general", category: "docs" }, "My CV.pdf");
+```
+
+A context can also declare what it accepts: give `{ key, policy }` instead of a bare handler, and
+`keys.policy(context)` returns the `UploadPolicy` to pass to `createUploadForm` and `finalizeUpload`.
+
+```ts
+const avatars: UploadContextHandlers<UploadContext> = {
+	"user-avatar": { key: (c, { pub, timestamp }) => `${pub}/avatars/${c.userId}/${timestamp}`, policy: AVATAR },
+};
 ```
 
 `sanitizeFileName` (used by `generate`) strips separators, NUL bytes and percent-encoded

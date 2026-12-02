@@ -1,22 +1,31 @@
 import {
+	AbortMultipartUploadCommand,
+	CompleteMultipartUploadCommand,
 	CopyObjectCommand,
 	CreateBucketCommand,
+	CreateMultipartUploadCommand,
 	DeleteObjectCommand,
 	GetObjectCommand,
 	HeadBucketCommand,
+	HeadObjectCommand,
 	ListObjectsV2Command,
 	NoSuchKey,
 	PutObjectCommand,
 	type S3Client,
 	type S3ClientConfig,
+	UploadPartCommand,
 } from "@aws-sdk/client-s3";
 import { getSignedUrl } from "@aws-sdk/s3-request-presigner";
 import {
 	assertKey,
 	type BucketStorage,
+	DEFAULT_PAGE_SIZE,
+	DEFAULT_PART_SIZE,
 	DEFAULT_URL_EXPIRY_SECONDS,
 	downloadOptions,
-	type StoredObject,
+	pagedObjects,
+	partsOf,
+	rangeHeader,
 } from "./storage.ts";
 
 export type { BucketStorage } from "./storage.ts";
@@ -42,26 +51,48 @@ export function s3Storage({
 	createBucket = false,
 }: S3StorageOptions): BucketStorage {
 	let bucketReady: Promise<boolean> | undefined;
+	const put: BucketStorage["put"] = async (key, body, contentType) => {
+		if (createBucket) {
+			bucketReady ??= ensureBucket(client, bucket).catch((error) => {
+				bucketReady = undefined; // don't cache failed attempts
+				throw error;
+			});
+			await bucketReady;
+		}
+		await client.send(
+			new PutObjectCommand({
+				Bucket: bucket,
+				Key: assertKey(key),
+				Body: body,
+				ContentType: contentType,
+			}),
+		);
+	};
+	const listPage: BucketStorage["listPage"] = async (
+		prefix,
+		{ cursor, limit = DEFAULT_PAGE_SIZE } = {},
+	) => {
+		const res = await client.send(
+			new ListObjectsV2Command({
+				Bucket: bucket,
+				...(prefix ? { Prefix: prefix } : {}),
+				MaxKeys: limit,
+				...(cursor ? { ContinuationToken: cursor } : {}),
+			}),
+		);
+		const objects = (res.Contents ?? []).flatMap((obj) =>
+			obj.Key ? [{ key: obj.Key, lastModified: obj.LastModified, size: obj.Size }] : [],
+		);
+		return res.IsTruncated && res.NextContinuationToken
+			? { objects, cursor: res.NextContinuationToken }
+			: { objects };
+	};
+	const objects: BucketStorage["objects"] = (prefix, options) =>
+		pagedObjects(listPage, prefix, options);
 	return {
 		bucket,
 		ensureBucket: () => ensureBucket(client, bucket),
-		async put(key, body, contentType) {
-			if (createBucket) {
-				bucketReady ??= ensureBucket(client, bucket).catch((error) => {
-					bucketReady = undefined; // don't cache failed attempts
-					throw error;
-				});
-				await bucketReady;
-			}
-			await client.send(
-				new PutObjectCommand({
-					Bucket: bucket,
-					Key: assertKey(key),
-					Body: body,
-					ContentType: contentType,
-				}),
-			);
-		},
+		put,
 		async get(key) {
 			try {
 				const res = await client.send(
@@ -69,10 +100,90 @@ export function s3Storage({
 				);
 				return res.Body ? await res.Body.transformToByteArray() : null;
 			} catch (error) {
-				if (error instanceof NoSuchKey || (error as { name?: string }).name === "NoSuchKey")
-					return null;
+				if (objectMissing(error)) return null;
 				throw error;
 			}
+		},
+		async getStream(key, range) {
+			try {
+				const Range = rangeHeader(range);
+				const res = await client.send(
+					new GetObjectCommand({
+						Bucket: bucket,
+						Key: assertKey(key),
+						...(Range ? { Range } : {}),
+					}),
+				);
+				return res.Body ? (res.Body.transformToWebStream() as ReadableStream<Uint8Array>) : null;
+			} catch (error) {
+				if (objectMissing(error)) return null;
+				throw error;
+			}
+		},
+		async stat(key) {
+			try {
+				const res = await client.send(
+					new HeadObjectCommand({ Bucket: bucket, Key: assertKey(key) }),
+				);
+				return {
+					size: res.ContentLength ?? 0,
+					...(res.ContentType ? { contentType: res.ContentType } : {}),
+					...(res.LastModified ? { lastModified: res.LastModified } : {}),
+				};
+			} catch (error) {
+				if (objectMissing(error)) return null;
+				throw error;
+			}
+		},
+		async putStream(key, body, { contentType, partSize = DEFAULT_PART_SIZE } = {}) {
+			assertKey(key);
+			if (partSize < MIN_PART_SIZE) throw new Error("S3 parts must be at least 5 MiB");
+			const parts = partsOf(body, partSize);
+			const first = await parts.next();
+			const head = first.done ? new Uint8Array() : first.value;
+			// one part or less: a plain PUT, without the multipart round trips
+			const second = head.byteLength < partSize ? undefined : await parts.next();
+			if (!second || second.done) {
+				await put(key, head, contentType);
+				return { size: head.byteLength };
+			}
+			const { UploadId } = await client.send(
+				new CreateMultipartUploadCommand({
+					Bucket: bucket,
+					Key: key,
+					...(contentType ? { ContentType: contentType } : {}),
+				}),
+			);
+			if (!UploadId) throw new Error("S3 returned no upload id");
+			const done: { PartNumber: number; ETag: string }[] = [];
+			let size = 0;
+			try {
+				const send = async (part: Uint8Array) => {
+					const PartNumber = done.length + 1;
+					const res = await client.send(
+						new UploadPartCommand({ Bucket: bucket, Key: key, UploadId, PartNumber, Body: part }),
+					);
+					done.push({ PartNumber, ETag: res.ETag ?? "" });
+					size += part.byteLength;
+				};
+				await send(head);
+				await send(second.value);
+				for await (const part of parts) await send(part);
+				await client.send(
+					new CompleteMultipartUploadCommand({
+						Bucket: bucket,
+						Key: key,
+						UploadId,
+						MultipartUpload: { Parts: done },
+					}),
+				);
+			} catch (error) {
+				await client
+					.send(new AbortMultipartUploadCommand({ Bucket: bucket, Key: key, UploadId }))
+					.catch(() => {});
+				throw error;
+			}
+			return { size };
 		},
 		async delete(key) {
 			await client.send(new DeleteObjectCommand({ Bucket: bucket, Key: assertKey(key) }));
@@ -112,18 +223,89 @@ export function s3Storage({
 				...(signableHeaders.size > 0 ? { signableHeaders } : {}),
 			});
 		},
-		async list(prefix) {
-			const out: StoredObject[] = [];
-			let token: string | undefined;
-			do {
-				const res = await client.send(
-					new ListObjectsV2Command({ Bucket: bucket, Prefix: prefix, ContinuationToken: token }),
-				);
-				for (const obj of res.Contents ?? [])
-					if (obj.Key) out.push({ key: obj.Key, lastModified: obj.LastModified, size: obj.Size });
-				token = res.IsTruncated ? res.NextContinuationToken : undefined;
-			} while (token);
+		list: async (prefix) => {
+			const out = [];
+			for await (const o of objects(prefix)) out.push(o);
 			return out;
+		},
+		listPage,
+		objects,
+		async uploadForm(
+			key,
+			{ contentType, maxBytes, minBytes = 1, expiresInSeconds = DEFAULT_URL_EXPIRY_SECONDS },
+		) {
+			const { createPresignedPost } = await import("@aws-sdk/s3-presigned-post").catch(() => {
+				throw new Error("S3 upload forms need @aws-sdk/s3-presigned-post installed");
+			});
+			const { url, fields } = await createPresignedPost(presignClient, {
+				Bucket: bucket,
+				Key: assertKey(key),
+				Conditions: [
+					["content-length-range", minBytes, maxBytes],
+					["eq", "$Content-Type", contentType],
+				],
+				Fields: { "Content-Type": contentType },
+				Expires: expiresInSeconds,
+			});
+			return { url, fields, expiresAt: new Date(Date.now() + expiresInSeconds * 1000) };
+		},
+		async createMultipartUpload(key, { contentType } = {}) {
+			const { UploadId } = await client.send(
+				new CreateMultipartUploadCommand({
+					Bucket: bucket,
+					Key: assertKey(key),
+					...(contentType ? { ContentType: contentType } : {}),
+				}),
+			);
+			if (!UploadId) throw new Error("S3 returned no upload id");
+			return { protocol: "s3-multipart", key, uploadId: UploadId };
+		},
+		async partUrl(
+			key,
+			uploadId,
+			partNumber,
+			{ expiresInSeconds = DEFAULT_URL_EXPIRY_SECONDS, contentLength } = {},
+		) {
+			if (!Number.isInteger(partNumber) || partNumber < 1 || partNumber > 10_000)
+				throw new Error("S3 part numbers run from 1 to 10000");
+			const command = new UploadPartCommand({
+				Bucket: bucket,
+				Key: assertKey(key),
+				UploadId: uploadId,
+				PartNumber: partNumber,
+				...(contentLength !== undefined ? { ContentLength: contentLength } : {}),
+			});
+			return getSignedUrl(presignClient, command, {
+				expiresIn: expiresInSeconds,
+				...(contentLength !== undefined ? { signableHeaders: new Set(["content-length"]) } : {}),
+			});
+		},
+		async completeMultipartUpload(key, uploadId, parts) {
+			await client.send(
+				new CompleteMultipartUploadCommand({
+					Bucket: bucket,
+					Key: assertKey(key),
+					UploadId: uploadId,
+					MultipartUpload: {
+						Parts: [...parts]
+							.sort((a, b) => a.partNumber - b.partNumber)
+							.map((p) => ({ PartNumber: p.partNumber, ETag: p.etag })),
+					},
+				}),
+			);
+		},
+		async abortMultipartUpload(key, uploadId) {
+			try {
+				await client.send(
+					new AbortMultipartUploadCommand({
+						Bucket: bucket,
+						Key: assertKey(key),
+						UploadId: uploadId,
+					}),
+				);
+			} catch (error) {
+				if ((error as { name?: string }).name !== "NoSuchUpload") throw error;
+			}
 		},
 		async copy(fromKey, toKey) {
 			const source = assertKey(fromKey).split("/").map(encodeURIComponent).join("/");
@@ -136,6 +318,18 @@ export function s3Storage({
 			);
 		},
 	};
+}
+
+const MIN_PART_SIZE = 5 * 1024 * 1024;
+
+function objectMissing(error: unknown): boolean {
+	const e = error as { name?: string; $metadata?: { httpStatusCode?: number } } | null;
+	return (
+		error instanceof NoSuchKey ||
+		e?.name === "NoSuchKey" ||
+		e?.name === "NotFound" ||
+		e?.$metadata?.httpStatusCode === 404
+	);
 }
 
 function bucketMissing(error: unknown): boolean {
