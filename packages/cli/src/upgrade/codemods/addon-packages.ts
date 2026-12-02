@@ -18,7 +18,12 @@ const groups: Record<string, Group> = {
 			{ from: "#core/storage/s3", to: "#core/storage/index", names: ["s3"] },
 		],
 	},
-	email: { name: "email", regenerate: ["src/core/email/send.ts"], remove: [], rewrites: [] },
+	email: {
+		name: "email",
+		regenerate: ["src/core/email/mailer.ts", "src/core/email/send.ts"],
+		remove: [],
+		rewrites: [],
+	},
 	i18n: { name: "i18n", regenerate: ["src/core/i18n/index.ts"], remove: [], rewrites: [] },
 	jobs: {
 		name: "jobs",
@@ -44,7 +49,7 @@ const groups: Record<string, Group> = {
 };
 
 /** Written even though the app has no copy yet; other files are only replaced when present. */
-const NEW = new Set(["src/core/jobs/index.ts"]);
+const NEW = new Set(["src/core/jobs/index.ts", "src/core/email/mailer.ts"]);
 
 export const addonPackages: Codemod = {
 	version: "0.7.0",

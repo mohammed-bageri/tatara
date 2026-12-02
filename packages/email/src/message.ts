@@ -29,6 +29,15 @@ export function messageVariables(message: QueuedMessage): Record<string, unknown
 	};
 }
 
+/** A small unsubscribe link at the end of `html` (before `</body>` when it has one). */
+export function appendUnsubscribeLink(html: string, url: string, language: string): string {
+	const label = escapeHtml(layoutLabels(language).unsubscribe);
+	const footer = `<p style="font-size:12px"><a href="${escapeHtml(url)}">${label}</a></p>`;
+	return /<\/body>/i.test(html)
+		? html.replace(/<\/body>/i, `${footer}</body>`)
+		: `${html}\n${footer}`;
+}
+
 /**
  * The job's message, with the unsubscribe link at the end of its html (the queue adds it to the
  * text); null for a job queued from a template.
@@ -39,15 +48,10 @@ export function renderMessage(
 ): QueuedContent | null {
 	const message = job.variables[KEY] as QueuedMessage | undefined;
 	if (!message || typeof message !== "object" || typeof message.subject !== "string") return null;
-	const { unsubscribeUrl } = context;
-	let html = message.html;
-	if (html && unsubscribeUrl) {
-		const label = escapeHtml(layoutLabels(job.language).unsubscribe);
-		const footer = `<p style="font-size:12px"><a href="${escapeHtml(unsubscribeUrl)}">${label}</a></p>`;
-		html = /<\/body>/i.test(html)
-			? html.replace(/<\/body>/i, `${footer}</body>`)
-			: `${html}\n${footer}`;
-	}
+	const html =
+		message.html && context.unsubscribeUrl
+			? appendUnsubscribeLink(message.html, context.unsubscribeUrl, job.language)
+			: message.html;
 	return {
 		subject: message.subject,
 		...(message.text ? { text: message.text } : {}),

@@ -35,7 +35,12 @@ export {
 	verifyMailgunSignature,
 } from "./mailgun-webhook.ts";
 export { memoryEmailQueueStore, memorySuppressionStore } from "./memory.ts";
-export { messageVariables, type QueuedMessage, renderMessage } from "./message.ts";
+export {
+	appendUnsubscribeLink,
+	messageVariables,
+	type QueuedMessage,
+	renderMessage,
+} from "./message.ts";
 export {
 	escapeHtml,
 	hashVariables,

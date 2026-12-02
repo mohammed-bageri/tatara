@@ -699,13 +699,14 @@ export const notifications: Feature = {
 			file: "src/modules/notifications/services/notifier.ts",
 			slot: "senders",
 			when: ["email"],
-			content: "email: { send: (message) => sendEmail(message) },",
+			// through the email queue: suppressions, the send log, the notification's key, an unsubscribe link
+			content: "email: { send: sendNotificationEmail },",
 		},
 		{
 			file: "src/modules/notifications/services/notifier.ts",
 			slot: "imports",
 			when: ["email"],
-			content: 'import { sendEmail } from "#core/email/send";',
+			content: 'import { sendNotificationEmail } from "#core/email/send";',
 		},
 		{
 			// an inbox belongs to the org the request acts in
@@ -1047,6 +1048,24 @@ export const storage: Feature = {
 	],
 };
 
+const EMAIL_DB_AGENTS = `## Email
+
+- \`sendEmail({ to, subject, text, html? }, { orgId?, idempotencyKey?, language?, unsubscribeLink?, executor? })\`
+  from \`#core/email/send\` queues the email (\`email_jobs\`) and sends it at once; failures retry with
+  backoff, every send and final failure goes in \`email_send_log\`. The same \`idempotencyKey\` sends once.
+  A message with several recipients, cc, bcc, attachments or Mailgun variables skips the queue.
+- Templates: \`emails/<name>.ts\` in a module (\`defineEmail({ name, schema, render(data, language) })\` from
+  \`@tatara/email\`), sent with \`sendTemplate(name, to, data, language, options?)\`, rendered when sent.
+- Suppressions (\`email_suppressions\`, per org, by address hash): a bounce or complaint stops every email
+  to the address; an unsubscribe stops only mail sent with \`unsubscribeLink: true\` (notifications are),
+  so sign-in codes and receipts still arrive. A bounce or complaint replaces an earlier unsubscribe.
+- \`unsubscribeLink\` adds a signed link to \`/api/email/unsubscribe/<token>\` (GET asks, POST unsubscribes;
+  List-Unsubscribe one-click) signed with \`EMAIL_UNSUBSCRIBE_SECRET\`. Mailgun events go to
+  \`POST /api/email/webhooks/mailgun\` once \`MAILGUN_WEBHOOK_SIGNING_KEY\` is set.
+- The queue is worked after each send and by the \`email.process\` schedule (with jobs) or a timer in the
+  api process (without). Locally mail goes to Mailpit (UI on \`MAILPIT_UI_PORT\`); tests use the console driver.
+`;
+
 export const email: Feature = {
 	id: "email",
 	kind: "addon",
@@ -1086,6 +1105,28 @@ export const email: Feature = {
 		{ key: "MAILPIT_SMTP_PORT", schema: "", example: "1025", composeOnly: true },
 		{ key: "MAILPIT_UI_PORT", schema: "", example: "8025", composeOnly: true },
 	],
+	variants: [
+		{
+			when: ["db"],
+			env: [
+				{
+					key: "EMAIL_UNSUBSCRIBE_SECRET",
+					schema:
+						'localDefault(z.string().min(32), "local-email-unsubscribe-secret-not-for-production")',
+					example: "replace-with-a-long-random-secret-at-least-32-chars",
+					secret: true,
+					comment: "Signs unsubscribe links; changing it breaks the links already sent",
+				},
+				{
+					key: "MAILGUN_WEBHOOK_SIGNING_KEY",
+					schema: "z.string().optional()",
+					example: "",
+					comment:
+						"Mailgun's webhook signing key; unset, POST /api/email/webhooks/mailgun answers 404",
+				},
+			],
+		},
+	],
 	compose: {
 		mailpit: {
 			image: "axllent/mailpit:v1.31",
@@ -1102,6 +1143,7 @@ export const email: Feature = {
 		{
 			file: "AGENTS.md",
 			slot: "sections",
+			unless: ["db"],
 			content: `## Email
 
 - \`sendEmail({ to, subject, text, html? })\` from \`#core/email/send\`. Locally it goes to Mailpit
@@ -1109,6 +1151,33 @@ export const email: Feature = {
 - Templates: \`emails/<name>.ts\` in a module (\`defineEmail({ name, schema, render(data, language) })\` from
   \`@tatara/email\`), sent with \`sendTemplate(name, to, data, language)\`.
 `,
+		},
+		{
+			file: "AGENTS.md",
+			slot: "sections",
+			when: ["db"],
+			content: EMAIL_DB_AGENTS,
+		},
+		{
+			// without jobs there is no cron app: the api process works the queue
+			file: "src/apps/api/server.ts",
+			slot: "imports",
+			when: ["db"],
+			unless: ["jobs"],
+			content:
+				'import { onShutdown } from "@tatara/core";\nimport { runEmailQueue } from "@tatara/email";\nimport { emailQueue } from "#core/email/queue";',
+		},
+		{
+			file: "src/apps/api/server.ts",
+			slot: "start",
+			when: ["db"],
+			unless: ["jobs"],
+			content: [
+				"",
+				"// retries and scheduled emails; every replica may run it, claims keep them apart",
+				"const emailRunner = runEmailQueue(emailQueue, { logger });",
+				'onShutdown("email-queue", () => emailRunner.stop(), { phase: "drain" });',
+			].join("\n"),
 		},
 	],
 };
