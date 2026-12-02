@@ -1,3 +1,4 @@
+import { versionOf } from "../paths.ts";
 import type { Feature } from "./types.ts";
 
 const AUTHZ_AGENTS = `## Permissions (authz)
@@ -1006,13 +1007,19 @@ export const storage: Feature = {
 	id: "storage",
 	kind: "addon",
 	label: "File storage",
-	dependencies: ["@tatara/storage", "@aws-sdk/client-s3", "@aws-sdk/s3-request-presigner"],
+	dependencies: [
+		"@tatara/storage",
+		"@aws-sdk/client-s3",
+		"@aws-sdk/s3-request-presigner",
+		"@aws-sdk/s3-presigned-post",
+	],
 	env: [
 		{
 			key: "STORAGE_DRIVER",
-			schema: 'localDefault(z.enum(["local", "s3"]), "local")',
+			schema: 'localDefault(z.enum(["local", "s3", "gcs"]), "local")',
 			example: "s3",
 			test: "local",
+			comment: "local (files under STORAGE_LOCAL_DIR), s3 (any S3-compatible store) or gcs",
 		},
 		{ key: "STORAGE_LOCAL_DIR", schema: 'z.string().default(".storage")', example: ".storage" },
 		{
@@ -1022,10 +1029,30 @@ export const storage: Feature = {
 			comment: "Empty for AWS S3",
 		},
 		{ key: "S3_REGION", schema: 'z.string().default("us-east-1")', example: "us-east-1" },
-		{ key: "S3_BUCKET", schema: 'z.string().default("__APP_NAME__")', example: "__APP_NAME__" },
+		{
+			key: "S3_BUCKET",
+			schema: "z.string().optional()",
+			example: "__APP_NAME__",
+			requiredWhen: { key: "STORAGE_DRIVER", values: ["s3"] },
+		},
 		{ key: "S3_ACCESS_KEY_ID", schema: "z.string().optional()", example: "tatara" },
 		{ key: "S3_SECRET_ACCESS_KEY", schema: "z.string().optional()", example: "tatara-secret" },
 		{ key: "S3_FORCE_PATH_STYLE", schema: "z.stringbool().default(true)", example: "true" },
+		{
+			key: "GCS_BUCKET",
+			schema: "z.string().optional()",
+			example: "",
+			comment: "STORAGE_DRIVER=gcs (needs @google-cloud/storage installed)",
+			requiredWhen: { key: "STORAGE_DRIVER", values: ["gcs"] },
+		},
+		{ key: "GCS_PROJECT_ID", schema: "z.string().optional()", example: "" },
+		{
+			key: "GCS_KEY_FILE",
+			schema: "z.string().optional()",
+			example: "",
+			comment: "A service-account JSON file, or its contents in GCS_CREDENTIALS; neither uses ADC",
+		},
+		{ key: "GCS_CREDENTIALS", schema: "z.string().optional()", example: "" },
 		{ key: "STORAGE_PORT", schema: "", example: "9000", composeOnly: true },
 		{ key: "STORAGE_CONSOLE_PORT", schema: "", example: "9001", composeOnly: true },
 	],
@@ -1062,8 +1089,16 @@ export const storage: Feature = {
 			slot: "sections",
 			content: `## Storage
 
-- Use \`storage\` from \`#core/storage/index\` (\`put\`, \`get\`, \`delete\`, \`url\`). \`STORAGE_DRIVER=s3\` works with
-  any S3-compatible store (RustFS locally, AWS S3, R2); \`local\` writes to \`STORAGE_LOCAL_DIR\` (tests).
+- Use \`storage\` from \`#core/storage/index\` (\`put\`, \`get\`, \`delete\`, \`url\`, \`objects(prefix)\`,
+  \`getStream\`/\`putStream\`). \`STORAGE_DRIVER=s3\` works with any S3-compatible store (RustFS in
+  \`compose.yaml\`, AWS S3, R2) and needs \`S3_BUCKET\`; \`gcs\` needs \`GCS_BUCKET\` and
+  installing \`@google-cloud/storage@${versionOf("@google-cloud/storage")}\` (not a dependency until you use it); \`local\` writes to
+  \`STORAGE_LOCAL_DIR\` (tests). Locally, GCS can run as \`fsouza/fake-gcs-server\`.
+- Client uploads: declare an \`UploadPolicy\` (allowed types, \`maxBytes\`, \`maxImageDimensions\`) per
+  upload context, hand out \`createUploadForm(storage, key, policy, { contentType })\` (size and type
+  signed in; s3 and gcs only), then call \`finalizeUpload(storage, key, policy, { declaredType })\` before
+  trusting the file: it checks the real type from the bytes, image size and SVG safety, and deletes
+  what fails. Large files: \`storage.createMultipartUpload\` (S3 multipart, GCS resumable).
 - \`tatara run storage:check\` creates the bucket and does a round-trip.
 `,
 		},

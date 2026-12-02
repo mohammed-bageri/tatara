@@ -20,6 +20,7 @@ import { notificationRoutesFactory } from "./codemods/notification-routes.ts";
 import { notifierRoles } from "./codemods/notifier-roles.ts";
 import { packageCommands } from "./codemods/package-commands.ts";
 import { schemaUrlCodemod } from "./codemods/schema-url.ts";
+import { storageUploads } from "./codemods/storage-uploads.ts";
 import { tablesInModules } from "./codemods/tables-in-modules.ts";
 import type { UpgradeContext } from "./context.ts";
 
@@ -60,4 +61,5 @@ export const CODEMODS: readonly Codemod[] = [
 	emailDelivery,
 	notificationRoutesFactory,
 	httpHardening,
+	storageUploads,
 ];

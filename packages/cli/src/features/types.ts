@@ -50,6 +50,8 @@ export interface EnvVar {
 	comment?: string;
 	/** only written to .env files (used by compose), not validated by the app */
 	composeOnly?: boolean;
+	/** an optional variable that becomes required when another has one of these values */
+	requiredWhen?: { key: string; values: string[] };
 }
 
 export interface ComposeService {
