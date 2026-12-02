@@ -32,9 +32,19 @@ export {
 	safeEqual,
 	validateKeyRing,
 } from "./crypto.ts";
-export { createLifecycle, type LifecycleOptions } from "./lifecycle.ts";
+export {
+	createLifecycle,
+	type LifecycleOptions,
+	type ShutdownHookOptions,
+	type ShutdownPhase,
+} from "./lifecycle.ts";
 export { type CoreLogger, type LoggerConfig, levelToSeverity, loggerOptions } from "./logger.ts";
-export { createReadiness } from "./readiness.ts";
+export {
+	createReadiness,
+	type ReadinessOptions,
+	type ReadinessResult,
+	type ReadinessStatus,
+} from "./readiness.ts";
 export {
 	type CleanTextOptions,
 	cleanText,
@@ -46,6 +56,6 @@ export {
 
 // the app-wide instances; creating them only allocates state
 const lifecycle = createLifecycle();
-const readiness = createReadiness();
-export const { onShutdown, waitUntil, shutdown, handleSignals } = lifecycle;
+const readiness = createReadiness({ isShuttingDown: lifecycle.isShuttingDown });
+export const { onShutdown, waitUntil, shutdown, handleSignals, isShuttingDown } = lifecycle;
 export const { registerReadinessCheck, runReadinessChecks } = readiness;
