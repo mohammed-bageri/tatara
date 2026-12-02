@@ -52,15 +52,11 @@ export function memoryEmailQueueStore(): EmailQueueStore & {
 				});
 			return due.map((j) => ({ ...j }));
 		},
-		async update(id, patch, expectedClaimedUntil?) {
+		async update(id, patch, lease) {
 			const job = jobs.get(id);
 			if (!job) return false;
-			// If expectedClaimedUntil is provided, only update if it matches
-			if (expectedClaimedUntil !== undefined) {
-				const currentClaimed = job.claimedUntil?.getTime() ?? null;
-				const expectedClaimed = expectedClaimedUntil?.getTime() ?? null;
-				if (currentClaimed !== expectedClaimed) return false;
-			}
+			if (lease && (job.status !== "processing" || job.claimedUntil?.getTime() !== lease.getTime()))
+				return false;
 			Object.assign(job, patch);
 			return true;
 		},

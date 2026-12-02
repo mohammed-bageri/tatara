@@ -3,6 +3,7 @@ import { pino } from "pino";
 import { describe, expect, it, vi } from "vitest";
 import {
 	createEmailButton,
+	createEmailButtonOutline,
 	createLanguageResolver,
 	createMailgunWebhook,
 	createSuppressionList,
@@ -271,6 +272,28 @@ describe("the layout", () => {
 		expect(html).not.toContain("Unsubscribe");
 		expect(textDirection("he-IL")).toBe("rtl");
 		expect(createEmailButton("Go <now>", "https://x")).toContain("Go &lt;now&gt;");
+	});
+
+	it("drops a primaryColor or language that could break out of CSS or the attribute", () => {
+		const color = "red; } body { display: none";
+		const html = wrapEmailContent(
+			"x",
+			{ ...branding, primaryColor: color },
+			{
+				language: 'en" onload="alert(1)',
+			},
+		);
+		expect(html).not.toContain(color);
+		expect(html).not.toContain("onload");
+		expect(html).toContain('<html lang="en" dir="ltr">');
+		expect(html).toContain("background-color: #000000");
+		expect(wrapEmailContent("x", { ...branding, primaryColor: "navy" })).toContain("navy");
+		expect(wrapEmailContent("x", branding, { language: "ar-SA" })).toContain(
+			'lang="ar-SA" dir="rtl"',
+		);
+		const button = createEmailButton("Go", "https://x", '#fff" onclick="x');
+		expect(button).not.toContain("onclick");
+		expect(createEmailButtonOutline("Go", "https://x", "url(x)")).not.toContain("url(x)");
 	});
 });
 
