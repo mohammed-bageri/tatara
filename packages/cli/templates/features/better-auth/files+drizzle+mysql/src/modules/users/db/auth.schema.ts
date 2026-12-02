@@ -1,4 +1,4 @@
-import { boolean, mysqlTable, text, timestamp, varchar } from "drizzle-orm/mysql-core";
+import { boolean, mysqlTable, text, timestamp, uniqueIndex, varchar } from "drizzle-orm/mysql-core";
 
 const id = () => varchar({ length: 36 });
 const createdAt = () => timestamp({ fsp: 3, mode: "date" }).notNull().defaultNow();
@@ -29,23 +29,27 @@ export const sessions = mysqlTable("sessions", {
 	updatedAt: updatedAt(),
 });
 
-export const accounts = mysqlTable("accounts", {
-	id: id().primaryKey(),
-	accountId: varchar({ length: 255 }).notNull(),
-	providerId: varchar({ length: 64 }).notNull(),
-	userId: id()
-		.notNull()
-		.references(() => users.id, { onDelete: "cascade" }),
-	accessToken: text(),
-	refreshToken: text(),
-	idToken: text(),
-	accessTokenExpiresAt: timestamp({ fsp: 3, mode: "date" }),
-	refreshTokenExpiresAt: timestamp({ fsp: 3, mode: "date" }),
-	scope: text(),
-	password: text(),
-	createdAt: createdAt(),
-	updatedAt: updatedAt(),
-});
+export const accounts = mysqlTable(
+	"accounts",
+	{
+		id: id().primaryKey(),
+		accountId: varchar({ length: 255 }).notNull(),
+		providerId: varchar({ length: 64 }).notNull(),
+		userId: id()
+			.notNull()
+			.references(() => users.id, { onDelete: "cascade" }),
+		accessToken: text(),
+		refreshToken: text(),
+		idToken: text(),
+		accessTokenExpiresAt: timestamp({ fsp: 3, mode: "date" }),
+		refreshTokenExpiresAt: timestamp({ fsp: 3, mode: "date" }),
+		scope: text(),
+		password: text(),
+		createdAt: createdAt(),
+		updatedAt: updatedAt(),
+	},
+	(t) => [uniqueIndex("accounts_provider_account").on(t.providerId, t.accountId)],
+);
 
 export const verifications = mysqlTable("verifications", {
 	id: id().primaryKey(),

@@ -50,6 +50,7 @@ function normalizeAuthFlags(flags: NewFlags): NewFlags {
 }
 export const ADDONS = [
 	"authz",
+	"api-keys",
 	"entitlements",
 	"jobs",
 	"temporal",
@@ -172,6 +173,7 @@ async function prompt(name: string, flags: NewFlags): Promise<AppOptions> {
 	}
 	const labels: Record<Addon, string> = {
 		authz: "Permission system",
+		"api-keys": "API keys (scoped, org-bound; needs authz)",
 		entitlements: "Entitlements (plans, features, limits)",
 		jobs: "Jobs + cron (BullMQ)",
 		temporal: "Durable workflows (Temporal)",
@@ -195,8 +197,10 @@ async function prompt(name: string, flags: NewFlags): Promise<AppOptions> {
 						required: false,
 						options: ADDONS.filter(
 							(a) =>
-								!((a === "authz" || a === "entitlements" || a === "admin") && auth === "none") &&
-								!(a === "events" && (orm !== "drizzle" || database !== "postgres")),
+								!(
+									(a === "authz" || a === "api-keys" || a === "entitlements" || a === "admin") &&
+									auth === "none"
+								) && !(a === "events" && (orm !== "drizzle" || database !== "postgres")),
 						).map((value) => ({ value, label: labels[value] })),
 					}),
 				);

@@ -32,7 +32,10 @@ import {
 	type RoleRow,
 } from "./types.ts";
 
-type Who = Pick<Principal, "userId" | "orgId" | "roles"> & { orgRole?: string | null };
+type Who = Pick<Principal, "userId" | "orgId" | "roles"> & {
+	orgRole?: string | null;
+	scopes?: string[];
+};
 
 // Re-exported for backward compatibility
 export { OrgRequiredError };
@@ -181,6 +184,9 @@ export function createAuthz<K extends string = string>(options: AuthzOptions) {
 	 */
 	async function effectivePermissions(principal: Who): Promise<EffectivePermissions> {
 		const orgId = orgFor(principal);
+		// a credential limited to scopes (an API key) holds exactly those, never roles or overlays
+		if (principal.scopes)
+			return { grants: scopeGrants(principal.scopes), denies: new Set(), roles: [] };
 		const implied = impliedRoles(principal);
 		const cached = await cache.get(orgId, principal.userId, implied);
 		if (cached.value) return cached.value;
@@ -201,6 +207,51 @@ export function createAuthz<K extends string = string>(options: AuthzOptions) {
 		// between the get() and set(), caching pre-revoke permissions under the post-revoke key
 		await cache.set(orgId, principal.userId, implied, value, cached.version);
 		return value;
+	}
+
+	/** "resource:action[:scope]" → grants; unknown and meta permissions grant nothing. */
+	function scopeGrants(scopes: readonly string[]): PermissionGrant[] {
+		const grants: PermissionGrant[] = [];
+		for (const entry of scopes) {
+			const [resource = "", action = "", scope] = entry.split(":");
+			const spec = catalog.resources[resource]?.[action];
+			if (!spec || META_RESOURCES.has(resource)) continue;
+			if (!spec.scoped) grants.push({ resource, action, scope: null });
+			else if (scope === undefined || scope in SCOPE_RANK)
+				grants.push({ resource, action, scope: (scope as Scope | undefined) ?? "org" });
+		}
+		return grants;
+	}
+
+	/**
+	 * The scopes `principal` may not put on an API key: unknown permissions, authorization's own,
+	 * `except` (e.g. managing keys), and any the principal doesn't hold at that scope itself.
+	 */
+	async function refusedScopes(
+		principal: Who,
+		scopes: readonly string[],
+		except: readonly string[] = [],
+	): Promise<string[]> {
+		const refused: string[] = [];
+		for (const entry of scopes) {
+			const [resource = "", action = "", scope, ...rest] = entry.split(":");
+			const spec = catalog.resources[resource]?.[action];
+			const badScope = scope !== undefined && (!spec?.scoped || !(scope in SCOPE_RANK));
+			if (
+				!spec ||
+				rest.length > 0 ||
+				badScope ||
+				META_RESOURCES.has(resource) ||
+				except.includes(`${resource}:${action}`) ||
+				!(await checkPermission(
+					principal,
+					`${resource}:${action}` as K,
+					spec.scoped ? ((scope as Scope | undefined) ?? "org") : undefined,
+				))
+			)
+				refused.push(entry);
+		}
+		return refused;
 	}
 
 	async function checkPermission(principal: Who, permission: K, scope?: Scope): Promise<boolean> {
@@ -756,6 +807,7 @@ export function createAuthz<K extends string = string>(options: AuthzOptions) {
 		orgOf: orgFor,
 		effectivePermissions,
 		checkPermission,
+		refusedScopes,
 		resolveScope,
 		requirePermission,
 		validateGrants,

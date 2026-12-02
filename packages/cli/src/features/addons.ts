@@ -458,6 +458,8 @@ export const cache: Feature = {
   with \`cache.delPrefix(orgKey(orgId))\`.
 - Rate-limit a route with \`middleware: [limitRequests({ name, windowMs, max })]\` from
   \`#core/http/rate-limit\` (per caller IP, or per \`key\`); past the limit it answers 429 RATE_LIMITED.
+- Make a write safe to retry with \`middleware: [idempotent()]\` from \`#core/http/idempotency\`: a repeated
+  \`Idempotency-Key\` gets the first response again; 409 while the first runs, 422 for another body.
 - \`CACHE_DRIVER\` picks the store (Redis by default; tests use memory). Values must be JSON.
 `,
 		},
@@ -519,7 +521,7 @@ export const admin: Feature = {
 			slot: "routes",
 			order: 2,
 			content:
-				'if (name === "admin") app.on(["GET", "POST"], `${API_PREFIX}/auth/*`, (c) =>\n\tstaffAuth.handler(withClientIp(c.req.raw, clientIp(c, { trustedHops: env.TRUSTED_PROXY_HOPS }))),\n);',
+				'if (name === "admin") app.on(["GET", "POST"], `${API_PREFIX}/auth/*`, (c) =>\n\tstaffAuth.handler(withClientIp(c.req.raw, clientIp(c))),\n);',
 		},
 		{
 			// every other admin /api route needs a staff principal
@@ -1152,6 +1154,13 @@ export const email: Feature = {
 	},
 	slots: [
 		{
+			// the unsubscribe token is the credential for that link
+			file: "src/core/http/redact.ts",
+			slot: "secret-paths",
+			when: ["db"],
+			content: '"/api/email/unsubscribe/:token",',
+		},
+		{
 			file: "AGENTS.md",
 			slot: "sections",
 			unless: ["db"],
@@ -1357,5 +1366,55 @@ export const entitlements: Feature = {
 			content: 'import { requireOrg } from "#modules/users/services/auth";',
 		},
 		{ file: "AGENTS.md", slot: "sections", content: ENTITLEMENTS_AGENTS },
+	],
+};
+
+const API_KEYS_AGENTS = `## API keys
+
+- \`/api/api-keys\` lists (\`api_key:read\`), creates and revokes (\`api_key:manage\`, held by admin) the org's
+  keys. The key (\`tk_<id>_<secret>\`) is in the create response only; the table keeps its hash.
+- A key is sent as \`x-api-key: <key>\` or \`Authorization: Bearer <key>\` and acts as a \`kind: "service"\`
+  principal in its org, with exactly its \`scopes\` (permission keys, e.g. \`project:read\` or
+  \`doc:read:team\`). Its creator must hold each scope; access itself (\`role\`, \`member\`, \`audit_log\`,
+  \`api_key:manage\`) can't be given to a key.
+`;
+
+/** Org-bound API keys with scopes mapped to authz permissions. */
+export const apiKeys: Feature = {
+	id: "api-keys",
+	kind: "addon",
+	label: "API keys",
+	dependencies: ["@tatara/auth"],
+	slots: [
+		{
+			file: "src/modules/users/services/auth.ts",
+			slot: "imports",
+			content: 'import { apiKeys } from "#modules/api-keys/services/api-keys";',
+		},
+		{
+			// before other bearer credentials: a key is recognised by its prefix, without a lookup elsewhere
+			file: "src/modules/users/services/auth.ts",
+			slot: "resolvers",
+			order: 10,
+			content: "() => apiKeys.resolver,",
+		},
+		{
+			file: "src/modules/api-keys/routes/api-keys.routes.ts",
+			slot: "route-options",
+			when: ["auth-orgs"],
+			content: "use: [requireOrg()],",
+		},
+		{
+			file: "src/modules/api-keys/routes/api-keys.routes.ts",
+			slot: "imports",
+			when: ["auth-orgs"],
+			content: 'import { requireOrg } from "#modules/users/services/auth";',
+		},
+		{
+			file: "src/apps/http.ts",
+			slot: "allow-headers",
+			content: '"X-Api-Key",',
+		},
+		{ file: "AGENTS.md", slot: "sections", content: API_KEYS_AGENTS },
 	],
 };

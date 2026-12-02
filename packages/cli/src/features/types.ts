@@ -6,6 +6,7 @@ export type AuthProvider = "better-auth" | "none";
 export type AuthMethod = "email-otp" | "phone-otp" | "password" | "keycloak" | "orgs";
 export type Addon =
 	| "authz"
+	| "api-keys"
 	| "entitlements"
 	| "jobs"
 	| "temporal"

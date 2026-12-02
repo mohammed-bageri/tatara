@@ -86,6 +86,20 @@ export const base: Feature = {
 			comment:
 				"Proxies in front of the app that append to X-Forwarded-For (a load balancer, Cloud Run: 1)",
 		},
+		{
+			key: "TRUSTED_PROXY_HEADER",
+			schema: "z.string().trim().toLowerCase().optional()",
+			example: "",
+			comment:
+				"Header your proxy sets to the client address (cf-connecting-ip, x-real-ip); only with ORIGIN_SECRET or a private network",
+		},
+		{
+			key: "ORIGIN_SECRET",
+			schema: "z.string().min(32).optional()",
+			example: "",
+			comment:
+				"When set, requests without this X-Origin-Secret header (added by the CDN, e.g. a Cloudflare transform rule) get 403",
+		},
 	],
 	entrypoints: [
 		{ name: "api", file: "server.ts", description: "HTTP API" },

@@ -1,6 +1,20 @@
 import { isIP } from "node:net";
 import { getConnInfo } from "@hono/node-server/conninfo";
-import type { Context } from "hono";
+import type { Context, MiddlewareHandler } from "hono";
+import { createMiddleware } from "hono/factory";
+
+/** Which proxies the app believes about the caller's address. */
+export interface ClientIpOptions {
+	/** proxies in front that append to X-Forwarded-For (a load balancer, Cloud Run: 1) */
+	trustedHops?: number;
+	/**
+	 * A header the app's own proxy sets to the client address (cf-connecting-ip, x-real-ip).
+	 * Only safe when nothing reaches the app around that proxy, e.g. behind `requireOriginSecret`.
+	 */
+	trustedHeader?: string;
+}
+
+const CONFIG = "tatara.clientIp";
 
 /**
  * The client address from X-Forwarded-For, counting `trustedHops` proxies from the right.
@@ -17,20 +31,32 @@ export function trustedClientIp(
 	return entry && isIP(entry) !== 0 ? entry : undefined;
 }
 
+/** Makes `clientIp(c)` without options use these for the rest of the request; `createApp({ trustProxy })` adds it. */
+export function trustProxy(options: ClientIpOptions): MiddlewareHandler {
+	return createMiddleware(async (c, next) => {
+		(c.set as (key: string, value: unknown) => void)(CONFIG, options);
+		await next();
+	});
+}
+
+/** What `trustProxy` configured for this request, if anything. */
+export function trustedProxyOptions(c: Context): ClientIpOptions | undefined {
+	return (c.get as (key: string) => unknown)(CONFIG) as ClientIpOptions | undefined;
+}
+
 /**
  * The caller's address: from `trustedHeader` when the app's own proxy sets the client address in
  * one (x-real-ip, cf-connecting-ip), else from X-Forwarded-For when `trustedHops` proxies sit in
  * front (Cloud Run, a load balancer: 1), else the socket's peer. Undefined when none is known.
+ * Without `options`, what `trustProxy` (`createApp({ trustProxy })`) configured applies.
  */
-export function clientIp(
-	c: Context,
-	options: { trustedHops?: number; trustedHeader?: string } = {},
-): string | undefined {
-	if (options.trustedHeader) {
-		const value = c.req.header(options.trustedHeader)?.trim();
+export function clientIp(c: Context, options?: ClientIpOptions): string | undefined {
+	const config = options ?? trustedProxyOptions(c) ?? {};
+	if (config.trustedHeader) {
+		const value = c.req.header(config.trustedHeader)?.trim();
 		if (value && isIP(value) !== 0) return value;
 	}
-	const forwarded = trustedClientIp(c.req.header("x-forwarded-for"), options.trustedHops ?? 0);
+	const forwarded = trustedClientIp(c.req.header("x-forwarded-for"), config.trustedHops ?? 0);
 	if (forwarded) return forwarded;
 	try {
 		return getConnInfo(c).remote.address;

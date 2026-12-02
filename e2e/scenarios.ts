@@ -6,6 +6,7 @@ export interface Scenario {
 	authMethods?: ("email-otp" | "phone-otp" | "password" | "keycloak" | "orgs")[];
 	addons: (
 		| "authz"
+		| "api-keys"
 		| "entitlements"
 		| "jobs"
 		| "temporal"
@@ -50,6 +51,7 @@ function scenario(name: string, s: Omit<Scenario, "name" | "flags">): Scenario {
 
 const ALL_ADDONS = [
 	"authz",
+	"api-keys",
 	"jobs",
 	"cache",
 	"notifications",

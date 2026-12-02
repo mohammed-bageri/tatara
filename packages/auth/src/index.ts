@@ -1,5 +1,17 @@
 /** @tatara/auth: the principal contract, guards and better-auth helpers. */
 export {
+	type ApiKeyRoutesOptions,
+	type ApiKeyRow,
+	type ApiKeyStore,
+	type ApiKeys,
+	type ApiKeysOptions,
+	type ApiKeyView,
+	apiKeyRoutes,
+	type CreateApiKeyInput,
+	createApiKeys,
+	memoryApiKeyStore,
+} from "./api-keys.ts";
+export {
 	consoleSmsSender,
 	createOutbox,
 	type Outbox,

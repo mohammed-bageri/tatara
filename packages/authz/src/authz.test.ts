@@ -422,3 +422,42 @@ it("types requirePermission with the app's keys", () => {
 	authz.requirePermission("doc:nope");
 	expectTypeOf(z).not.toBeAny();
 });
+
+describe("scoped credentials (API keys)", () => {
+	it("grants exactly the scopes, scoped actions at org unless named, never roles or meta", async () => {
+		await grantSystemRole("u1", "admin");
+		const key = {
+			...who("api-key:k1"),
+			kind: "service" as const,
+			scopes: ["doc:read:team", "role:read", "x:y"],
+		};
+		expect(await authz.checkPermission(key, "doc:read", "team")).toBe(true);
+		expect(await authz.checkPermission(key, "doc:read", "org")).toBe(false);
+		expect(await authz.checkPermission(key, "role:read")).toBe(false);
+		const plain = { ...key, scopes: ["doc:read", "doc:publish"] };
+		expect(await authz.checkPermission(plain, "doc:read", "org")).toBe(true);
+		expect(await authz.checkPermission(plain, "doc:publish")).toBe(true);
+		// a key named like a user with roles still gets only its scopes
+		const lookalike = { ...who("u1"), scopes: [] };
+		expect(await authz.checkPermission(lookalike, "doc:read")).toBe(false);
+	});
+
+	it("refusedScopes: unknown, meta, excepted and not-held permissions", async () => {
+		await authz.syncSystemRoles();
+		const member = who("u2", [], "default", "member");
+		expect(
+			await authz.refusedScopes(member, [
+				"doc:read:own",
+				"doc:read",
+				"doc:publish",
+				"role:read",
+				"doc:read:bad",
+				"nope:x",
+			]),
+		).toEqual(["doc:read", "doc:publish", "role:read", "doc:read:bad", "nope:x"]);
+		await grantSystemRole("u3", "admin");
+		expect(
+			await authz.refusedScopes(who("u3"), ["doc:read", "doc:publish"], ["doc:publish"]),
+		).toEqual(["doc:publish"]);
+	});
+});
