@@ -78,12 +78,10 @@ export function drizzleAuthzStore(db: any, tables: DrizzleAuthzTables): AuthzSto
 		}));
 	}
 
-	const visibleTo = (orgId: string) =>
-		or(eq(authzRoles.orgId, SYSTEM_ORG_ID), eq(authzRoles.orgId, orgId));
-
-	async function insertGrants(roleId: string, grants: PermissionGrant[]) {
+	// biome-ignore lint/suspicious/noExplicitAny: db or a transaction of the app's Drizzle instance
+	async function insertGrants(executor: any, roleId: string, grants: PermissionGrant[]) {
 		if (grants.length === 0) return;
-		await db.insert(authzRolePermissions).values(
+		await executor.insert(authzRolePermissions).values(
 			grants.map((g) => ({
 				id: newId(),
 				roleId,
@@ -93,6 +91,9 @@ export function drizzleAuthzStore(db: any, tables: DrizzleAuthzTables): AuthzSto
 			})),
 		);
 	}
+
+	const visibleTo = (orgId: string) =>
+		or(eq(authzRoles.orgId, SYSTEM_ORG_ID), eq(authzRoles.orgId, orgId));
 
 	return {
 		async roleGrants(orgId, userId, impliedRoleKeys) {
@@ -169,34 +170,40 @@ export function drizzleAuthzStore(db: any, tables: DrizzleAuthzTables): AuthzSto
 		},
 
 		async createRole(input) {
-			const id = newId();
-			await db.insert(authzRoles).values({
-				id,
-				orgId: input.orgId,
-				key: input.key,
-				name: input.name,
-				description: input.description,
-				...(input.labels ? { labels: JSON.stringify(input.labels) } : {}),
-				isSystem: input.isSystem,
+			// biome-ignore lint/suspicious/noExplicitAny: the app's pg or mysql transaction
+			return db.transaction(async (tx: any) => {
+				const id = newId();
+				await tx.insert(authzRoles).values({
+					id,
+					orgId: input.orgId,
+					key: input.key,
+					name: input.name,
+					description: input.description,
+					...(input.labels ? { labels: JSON.stringify(input.labels) } : {}),
+					isSystem: input.isSystem,
+				});
+				await insertGrants(tx, id, input.grants);
+				return id;
 			});
-			await insertGrants(id, input.grants);
-			return id;
 		},
 
 		async updateRole(roleId, input) {
-			const fields = {
-				...(input.name === undefined ? {} : { name: input.name }),
-				...(input.description === undefined ? {} : { description: input.description }),
-				...(input.labels === undefined ? {} : { labels: JSON.stringify(input.labels) }),
-			};
-			await db
-				.update(authzRoles)
-				.set({ ...fields, updatedAt: new Date() })
-				.where(eq(authzRoles.id, roleId));
-			if (input.grants) {
-				await db.delete(authzRolePermissions).where(eq(authzRolePermissions.roleId, roleId));
-				await insertGrants(roleId, input.grants);
-			}
+			// biome-ignore lint/suspicious/noExplicitAny: the app's pg or mysql transaction
+			await db.transaction(async (tx: any) => {
+				const fields = {
+					...(input.name === undefined ? {} : { name: input.name }),
+					...(input.description === undefined ? {} : { description: input.description }),
+					...(input.labels === undefined ? {} : { labels: JSON.stringify(input.labels) }),
+				};
+				await tx
+					.update(authzRoles)
+					.set({ ...fields, updatedAt: new Date() })
+					.where(eq(authzRoles.id, roleId));
+				if (input.grants) {
+					await tx.delete(authzRolePermissions).where(eq(authzRolePermissions.roleId, roleId));
+					await insertGrants(tx, roleId, input.grants);
+				}
+			});
 		},
 
 		async deleteRole(roleId) {

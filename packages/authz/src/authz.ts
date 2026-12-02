@@ -1,7 +1,6 @@
-import type { Principal } from "@tatara/auth";
+import { OrgRequiredError, type Principal } from "@tatara/auth";
 import type { Cache } from "@tatara/cache";
 import {
-	AppError,
 	BusinessRuleError,
 	ConflictError,
 	ForbiddenError,
@@ -32,12 +31,8 @@ import {
 
 type Who = Pick<Principal, "userId" | "orgId" | "roles"> & { orgRole?: string | null };
 
-/** 400 ORG_REQUIRED: a permission check needs the org the caller acts in. */
-export class OrgRequiredError extends AppError {
-	constructor() {
-		super(400, "ORG_REQUIRED", "Choose an organization (x-org-id header)", undefined, true);
-	}
-}
+// Re-exported for backward compatibility
+export { OrgRequiredError };
 
 export interface SystemRole {
 	readonly key: string;
@@ -185,7 +180,7 @@ export function createAuthz<K extends string = string>(options: AuthzOptions) {
 		const orgId = orgFor(principal);
 		const implied = impliedRoles(principal);
 		const cached = await cache.get(orgId, principal.userId, implied);
-		if (cached) return cached;
+		if (cached.value) return cached.value;
 
 		const [{ roles, grants }, overlays] = await Promise.all([
 			store.roleGrants(orgId, principal.userId, implied),
@@ -199,7 +194,9 @@ export function createAuthz<K extends string = string>(options: AuthzOptions) {
 			else all.push(grant);
 		}
 		const value = { grants: all, denies, roles };
-		await cache.set(orgId, principal.userId, implied, value);
+		// Use the version from the cache check to avoid a race condition where a revoke lands
+		// between the get() and set(), caching pre-revoke permissions under the post-revoke key
+		await cache.set(orgId, principal.userId, implied, value, cached.version);
 		return value;
 	}
 
@@ -373,6 +370,7 @@ export function createAuthz<K extends string = string>(options: AuthzOptions) {
 	async function assignRole(actorId: string | null, orgId: string, userId: string, roleId: string) {
 		const role = await store.findRole(orgId, roleId);
 		if (!role) throw new NotFoundError("Role not found");
+		await refuseUnfitHolder(orgId, userId);
 		const added = await store.assignRole(orgId, userId, roleId, actorId);
 		await cache.invalidateMember(userId, orgId);
 		if (added && actorId) {

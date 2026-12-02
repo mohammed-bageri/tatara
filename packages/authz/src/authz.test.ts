@@ -21,7 +21,10 @@ const docs = definePermissions({
 	roleGrants: {
 		member: [["doc", "read", "own"]],
 		admin: [["doc", "read", "org"]],
-		support: [["doc", "read", "team"]],
+		support: [
+			["doc", "read", "team"],
+			["member", "update"],
+		],
 	},
 });
 type Key = PermissionKeysOf<typeof authzPermissions> | PermissionKeysOf<typeof docs>;
@@ -374,6 +377,24 @@ describe("authorizationRoutes", () => {
 			data: { changeType: string }[];
 		};
 		expect(audit.data.map((a) => a.changeType)).toEqual(["member_role_assigned", "role_created"]);
+	});
+
+	it("needs member:assign-roles and member:grant, not member:update, to hand out access", async () => {
+		await authz.syncSystemRoles();
+		const support = { "x-user": "s1", "x-roles": "support", "content-type": "application/json" };
+		const adminRole = await authz.store.findRoleByKey(SYSTEM_ORG_ID, "admin");
+		const assign = await app().request("/authorization/members/s1/roles", {
+			method: "POST",
+			headers: support,
+			body: JSON.stringify({ roleId: adminRole?.id }),
+		});
+		expect(assign.status).toBe(403);
+		const overlay = await app().request("/authorization/members/s1/overlays", {
+			method: "POST",
+			headers: support,
+			body: JSON.stringify({ resource: "doc", action: "publish", effect: "grant" }),
+		});
+		expect(overlay.status).toBe(403);
 	});
 
 	it("rejects a missing body with 400", async () => {
