@@ -4,7 +4,7 @@ import { mkdir, readdir, readFile, writeFile } from "node:fs/promises";
 import { dirname, join, relative, sep } from "node:path";
 import { stringify } from "yaml";
 import type { AppOptions, EnvVar, Feature } from "../features/types.ts";
-import { cliVersion, TEMPLATES_DIR, versionOf } from "../paths.ts";
+import { cliVersion, localPackageSpecs, TEMPLATES_DIR, versionOf } from "../paths.ts";
 import { pmCommands } from "../pm.ts";
 import { type ProjectConfig, schemaUrl } from "../project/config.ts";
 import { isApplicable, resolveFeatures } from "./resolve.ts";
@@ -212,6 +212,10 @@ export function packageJson(options: AppOptions, features: Feature[], pmVersion?
 		dependencies: sortObject(dependencies),
 		devDependencies: sortObject(devDependencies),
 	};
+	// local builds must also win where a tatara package pulls in another (peers); pnpm reads
+	// overrides from pnpm-workspace.yaml
+	const local = localPackageSpecs();
+	if (local && options.packageManager !== "pnpm") pkg.overrides = sortObject(local);
 	return `${JSON.stringify(pkg, null, "\t")}\n`;
 }
 
@@ -245,6 +249,13 @@ export function pnpmWorkspace(features: Feature[]): string {
 		"minimumReleaseAgeExclude:",
 		'  - "@tatara/*"',
 	);
+	const local = localPackageSpecs();
+	if (local) {
+		lines.push(
+			"overrides:",
+			...Object.entries(local).map(([name, spec]) => `  "${name}": "${spec}"`),
+		);
+	}
 	return `${lines.join("\n")}\n`;
 }
 

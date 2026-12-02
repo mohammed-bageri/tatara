@@ -777,7 +777,8 @@ async function runScenario(
 	const sh = async (cmd: string, cmdArgs: string[], label: string, env: NodeJS.ProcessEnv = {}) => {
 		const res = await run(cmd, cmdArgs, {
 			cwd: dir,
-			env: { ...pathEnv, ...env },
+			// local builds for every install (add, upgrade, generators), not only `new`
+			env: { ...pathEnv, TATARA_PACKAGE_SPECS: librarySpecs, ...env },
 			log: join(logDir, `${label}.log`),
 		});
 		if (res.code !== 0) throw new Error(`${label} exited ${res.code}:\n${res.out.slice(-1200)}`);
@@ -815,6 +816,16 @@ async function runScenario(
 				devDependencies?: Record<string, string>;
 			};
 			pkg.devDependencies = { ...pkg.devDependencies, "@tatara/cli": `file:${packed}` };
+			// the upgrade raises @tatara/* to versions that may not be on npm yet: use the local builds
+			const local = JSON.parse(librarySpecs) as Record<string, string>;
+			if (s.pm === "pnpm") {
+				const ws = join(dir, "pnpm-workspace.yaml");
+				const overrides = Object.entries(local).map(([n, spec]) => `  "${n}": "${spec}"`);
+				writeFileSync(
+					ws,
+					`${readFileSync(ws, "utf8").trimEnd()}\noverrides:\n${overrides.join("\n")}\n`,
+				);
+			} else (pkg as { overrides?: Record<string, string> }).overrides = local;
 			writeFileSync(path, `${JSON.stringify(pkg, null, "\t")}\n`);
 			await sh(s.pm, ["install"], "install-cli");
 		})) &&
