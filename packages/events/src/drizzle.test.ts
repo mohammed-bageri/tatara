@@ -60,7 +60,7 @@ const deliveries = pgTable(
 	(t) => [uniqueIndex("ev_deliveries_pair").on(t.eventId, t.subscriber)],
 );
 
-// tables that predate the package, with Sana's column names
+// tables that predate the package, with an older app's column names
 const legacyEvents = pgTable("legacy_events", {
 	id: uuid("id").primaryKey(),
 	seq: bigserial("seq", { mode: "number" }).notNull(),

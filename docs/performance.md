@@ -24,10 +24,12 @@ runners; cold boot about 100 ms; `sync` on 100 modules about 70 ms.
 expired, as on every check after its 1 s) and `addRolesToMembers` for 100 members. Set
 `TATARA_BENCH_REDIS_URL` to use a real Redis; without it the shared cache is in memory.
 
-Numbers on 2026-12-02 (laptop, local Redis), before → after `getMany` and the batch store methods:
+Numbers on 2026-12-02 (laptop under load, local Redis; ranges over 3 runs), before → after
+`getMany` and the store's batch methods:
 
 | | Before | After |
 |---|---|---|
 | Cache commands per check | 4–5 (2 sequential round trips) | 1 |
-| Check, shared cache in Redis | 241 µs | 87 µs |
-| Check, shared cache in memory | 9.2 µs | 6.4 µs |
+| Check, shared cache in Redis | 200–330 µs | 78–93 µs |
+| `addRolesToMembers`, 100 members: authz store calls | 701 | 4 |
+| `addRolesToMembers`, 100 members (memory store, Redis cache) | 18–27 ms | 8.5–10 ms |

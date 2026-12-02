@@ -96,6 +96,9 @@ importers:
       '@tatara/http':
         specifier: workspace:^
         version: link:../http
+      '@types/pg':
+        specifier: 8.23.1
+        version: 8.23.1
       better-auth:
         specifier: ^1.7.8
         version: 1.7.14(@opentelemetry/api@1.10.0)(drizzle-orm@0.45.4(@opentelemetry/api@1.10.0)(@types/pg@8.23.1)(kysely@0.29.7)(mysql2@3.24.6(@types/node@24.19.2))(pg@8.23.1))(mysql2@3.24.6(@types/node@24.19.2))(pg@8.23.1)(vitest@5.0.4(@opentelemetry/api@1.10.0)(@types/node@24.19.2)(vite@8.3.4(@types/node@24.19.2)(terser@5.51.2)(yaml@2.9.1)))
@@ -105,6 +108,9 @@ importers:
       hono:
         specifier: ^4.13.13
         version: 4.13.14
+      pg:
+        specifier: ^8.23.1
+        version: 8.23.1
       pino:
         specifier: ^10.4.0
         version: 10.4.0
