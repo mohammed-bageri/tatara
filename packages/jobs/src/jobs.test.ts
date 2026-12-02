@@ -1,4 +1,12 @@
 import { randomUUID } from "node:crypto";
+import { context, metrics, propagation, trace } from "@opentelemetry/api";
+import {
+	AggregationTemporality,
+	InMemoryMetricExporter,
+	PeriodicExportingMetricReader,
+} from "@opentelemetry/sdk-metrics";
+import { NodeSDK } from "@opentelemetry/sdk-node";
+import { InMemorySpanExporter, SimpleSpanProcessor } from "@opentelemetry/sdk-trace";
 import { Queue, Worker } from "bullmq";
 import { Redis } from "ioredis";
 import { Kafka, logLevel } from "kafkajs";
@@ -44,6 +52,8 @@ function consumers() {
 	const seen: { topic: string; data: unknown; orgId: string | null; attempt: number }[] = [];
 	const deadLetters: { data: unknown; error: string }[] = [];
 	const requestIds: (string | null)[] = [];
+	/** the trace each successful run of notes.flaky ran in */
+	const traceIds: (string | undefined)[] = [];
 	const flaky = { failuresLeft: 0 };
 	const list = [
 		defineConsumer({
@@ -63,6 +73,7 @@ function consumers() {
 			backoffMs: 10,
 			async handle(data, ctx) {
 				if (flaky.failuresLeft-- > 0) throw new Error(`boom ${ctx.attempt}`);
+				traceIds.push(trace.getActiveSpan()?.spanContext().traceId);
 				seen.push({ topic: "notes.flaky", data, orgId: ctx.orgId, attempt: ctx.attempt });
 				requestIds.push(ctx.requestId);
 			},
@@ -71,7 +82,44 @@ function consumers() {
 			},
 		}),
 	] as const;
-	return { list, seen, deadLetters, flaky, requestIds };
+	return { list, seen, deadLetters, flaky, requestIds, traceIds };
+}
+
+/** An OpenTelemetry SDK for one test, keeping its spans and metrics in memory. */
+function tracing() {
+	const exporter = new InMemorySpanExporter();
+	const metricExporter = new InMemoryMetricExporter(AggregationTemporality.CUMULATIVE);
+	const reader = new PeriodicExportingMetricReader({
+		exporter: metricExporter,
+		exportIntervalMillis: 60_000,
+	});
+	const sdk = new NodeSDK({
+		spanProcessors: [new SimpleSpanProcessor({ exporter })],
+		metricReaders: [reader],
+		logRecordProcessors: [],
+		instrumentations: [],
+	});
+	sdk.start();
+	onTestFinished(async () => {
+		await sdk.shutdown();
+		for (const api of [trace, context, propagation, metrics]) api.disable();
+	});
+	/** each data point of `name` as [attributes, count or value] */
+	const points = async (name: string) => {
+		await reader.forceFlush();
+		return metricExporter
+			.getMetrics()
+			.at(-1)
+			?.scopeMetrics.flatMap((scope) => scope.metrics)
+			.filter((metric) => metric.descriptor.name === name)
+			.flatMap((metric) =>
+				metric.dataPoints.map((point) => [
+					point.attributes,
+					typeof point.value === "number" ? point.value : (point.value as { count: number }).count,
+				]),
+			);
+	};
+	return Object.assign(exporter, { points });
 }
 
 const closers: (() => Promise<unknown>)[] = [];
@@ -155,6 +203,34 @@ for (const [name, make] of drivers) {
 			await jobs.enqueue("notes.flaky", { n: 1 }, { requestId: "req-1" });
 			await until(() => requestIds.length === 2);
 			expect(requestIds.sort()).toEqual([null, "req-1"].sort());
+		});
+
+		it("joins the trace it was enqueued in, through retries too", async () => {
+			const exporter = tracing();
+			const { jobs, traceIds, flaky } = await started();
+			flaky.failuresLeft = 1;
+			const request = await trace.getTracer("test").startActiveSpan("request", async (span) => {
+				await jobs.enqueue("notes.flaky", { n: 1 }, { orgId: "org-1" });
+				span.end();
+				return span.spanContext();
+			});
+			const runs = () => exporter.getFinishedSpans().filter((s) => s.name === "job notes.flaky");
+			await until(() => runs().length === 2);
+			expect(traceIds).toEqual([request.traceId]);
+			expect(runs().map((s) => s.attributes["tatara.job.outcome"])).toEqual(["retry", "done"]);
+			for (const run of runs()) {
+				expect(run.spanContext().traceId).toBe(request.traceId);
+				expect(run.parentSpanContext?.spanId).toBe(request.spanId);
+			}
+			expect(await exporter.points("tatara.job.enqueued")).toEqual([
+				[{ "tatara.job.topic": "notes.flaky" }, 1],
+			]);
+			expect(await exporter.points("tatara.job.duration")).toEqual(
+				expect.arrayContaining([
+					[{ "tatara.job.topic": "notes.flaky", "tatara.job.outcome": "retry" }, 1],
+					[{ "tatara.job.topic": "notes.flaky", "tatara.job.outcome": "done" }, 1],
+				]),
+			);
 		});
 
 		it("retries a failing job, then runs it", async () => {

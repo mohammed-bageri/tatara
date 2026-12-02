@@ -8,6 +8,7 @@ import {
 	parsePayload,
 	UnknownTopicError,
 } from "./define.ts";
+import { traced } from "./telemetry.ts";
 
 export type Outcome =
 	| { status: "done" }
@@ -80,7 +81,7 @@ export function jobHandler(
 	logger: CoreLogger,
 ): JobHandler {
 	const byTopic = buildConsumerMap(consumers);
-	return async (job, options) => {
+	const handle: JobHandler = async (job, options) => {
 		const requestId = job.requestId ?? null;
 		const log = logger.child({
 			jobId: job.id,
@@ -139,4 +140,5 @@ export function jobHandler(
 			return { status: "retry", delayMs, error };
 		}
 	};
+	return (job, options) => traced(job, () => handle(job, options));
 }

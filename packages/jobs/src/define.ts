@@ -16,6 +16,8 @@ export interface JobEnvelope {
 	enqueuedAt: string;
 	/** the unique key it was enqueued with (`enqueue(…, { unique })`), scoped to its topic */
 	key?: string | null;
+	/** the W3C trace context it was enqueued in (traceparent, tracestate); its run joins that trace */
+	meta?: Record<string, string>;
 }
 
 export interface JobContext {

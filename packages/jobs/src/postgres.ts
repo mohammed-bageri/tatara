@@ -62,6 +62,7 @@ interface Row {
 	enqueued_at: Date | string;
 	claim_token: string;
 	unique_key: string | null;
+	meta: Record<string, string> | null;
 }
 
 const toJob = (row: Row): JobEnvelope => ({
@@ -74,6 +75,7 @@ const toJob = (row: Row): JobEnvelope => ({
 	maxAttempts: row.max_attempts,
 	enqueuedAt: new Date(row.enqueued_at).toISOString(),
 	...(row.unique_key ? { key: row.unique_key } : {}),
+	...(row.meta ? { meta: row.meta } : {}),
 });
 
 const rowsOf = (result: unknown) => ((result as { rows?: Row[] }).rows ?? []) as Row[];
@@ -110,6 +112,7 @@ export function postgresDriver(options: PostgresDriverOptions): PostgresDriver {
 				await db.query(`alter table ${TABLE} add column if not exists claim_token text`);
 				await db.query(`alter table ${TABLE} add column if not exists request_id text`);
 				await db.query(`alter table ${TABLE} add column if not exists unique_key text`);
+				await db.query(`alter table ${TABLE} add column if not exists meta jsonb`);
 				await db.query(`create table if not exists ${KEYS} (
 					topic text not null,
 					key text not null,
@@ -165,15 +168,16 @@ export function postgresDriver(options: PostgresDriverOptions): PostgresDriver {
 				job.enqueuedAt,
 				delayMs,
 				job.key ?? null,
+				job.meta ? JSON.stringify(job.meta) : null,
 			);
 			const p = (n: number) => `$${at + n}`;
-			return `(${p(1)}, ${p(2)}, ${p(3)}::jsonb, ${p(4)}, ${p(5)}, ${p(6)}, ${p(7)}, ${p(8)}::timestamptz, now() + ${p(9)}::bigint * interval '1 millisecond', ${p(10)})`;
+			return `(${p(1)}, ${p(2)}, ${p(3)}::jsonb, ${p(4)}, ${p(5)}, ${p(6)}, ${p(7)}, ${p(8)}::timestamptz, now() + ${p(9)}::bigint * interval '1 millisecond', ${p(10)}, ${p(11)}::jsonb)`;
 		});
 		// NOTIFY is transactional: listeners hear it when the caller's transaction commits
 		values.push(CHANNEL);
 		await ((executor as Queryable | undefined) ?? db).query(
 			`with inserted as (
-				insert into ${TABLE} (id, topic, data, org_id, request_id, attempt, max_attempts, enqueued_at, run_at, unique_key)
+				insert into ${TABLE} (id, topic, data, org_id, request_id, attempt, max_attempts, enqueued_at, run_at, unique_key, meta)
 				values ${rows.join(", ")} returning 1
 			)
 			select pg_notify($${values.length}, '') where exists (select 1 from inserted)`,
