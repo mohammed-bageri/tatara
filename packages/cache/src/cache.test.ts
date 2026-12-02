@@ -144,6 +144,46 @@ for (const [name, make] of drivers) {
 			});
 		});
 
+		it("shares one computation between concurrent wraps of a key", async () => {
+			const cache = fresh();
+			const fn = vi.fn(async () => {
+				await wait(30);
+				return { total: 7 };
+			});
+			const results = await Promise.all([1, 2, 3].map(() => cache.wrap("hot", 60_000, fn)));
+			expect(results).toEqual([{ total: 7 }, { total: 7 }, { total: 7 }]);
+			expect(fn).toHaveBeenCalledTimes(1);
+			const failing = vi.fn(async () => {
+				throw new Error("boom");
+			});
+			await expect(cache.wrap("cold", 60_000, failing)).rejects.toThrow("boom");
+			// a failure isn't kept: the next call computes again
+			await expect(cache.wrap("cold", 60_000, async () => "ok")).resolves.toBe("ok");
+		});
+
+		it("aborts the work's signal when a renewal finds the lock taken", async () => {
+			const store = (make as () => CacheStore)();
+			const prefix = randomUUID();
+			const cache = createCache(store, { prefix });
+			let aborted: unknown;
+			const held = cache.lock(
+				"stolen",
+				100,
+				async (signal) => {
+					// the lock expires and another process takes it
+					await store.set(`${prefix}:lock:stolen`, "someone else", 60_000);
+					await new Promise<void>((resolve) => {
+						signal.addEventListener("abort", () => resolve());
+						setTimeout(resolve, 2_000);
+					});
+					aborted = signal.aborted && signal.reason;
+				},
+				{ renew: true },
+			);
+			await held;
+			expect(aborted).toBeInstanceOf(Error);
+		});
+
 		it("extends a key only while it holds the given value", async () => {
 			const store = (make as () => CacheStore)();
 			const key = `ext:${randomUUID()}`;
