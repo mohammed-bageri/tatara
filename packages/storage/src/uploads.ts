@@ -111,22 +111,40 @@ async function check(
 	policy: UploadPolicy,
 	declaredType: string | undefined,
 	sniffBytes: number,
-): Promise<ContentResult | Unread> {
+): Promise<{ result: ContentResult | Unread; whole?: Uint8Array }> {
+	const read = await inspect(storage, key, policy, declaredType, sniffBytes);
+	if ("result" in read) return read;
+	const { bytes, size, options } = read;
+	const result = validateUploadContent(bytes, policy, { ...options, size });
+	return bytes.byteLength === size ? { result, whole: bytes } : { result };
+}
+
+async function inspect(
+	storage: Storage,
+	key: string,
+	policy: UploadPolicy,
+	declaredType: string | undefined,
+	sniffBytes: number,
+): Promise<
+	| { result: ContentResult | Unread }
+	| { bytes: Uint8Array; size: number; options: { declaredType?: string } }
+> {
 	const options = declaredType ? { declaredType } : {};
 	let size: number;
 	let bytes: Uint8Array | null;
 	if (storage.stat) {
 		const info = await storage.stat(key);
-		if (!info) return missing(key);
+		if (!info) return { result: missing(key) };
 		size = info.size;
 		// the stored size alone decides an oversized upload, without reading it
-		if (size > policy.maxBytes) return validateUploadContent(new Uint8Array(), policy, { size });
+		if (size > policy.maxBytes)
+			return { result: validateUploadContent(new Uint8Array(), policy, { size }) };
 		bytes = await readHead(storage, key, Math.min(size, sniffBytes));
-		if (!bytes) return missing(key);
-		if (bytes.byteLength !== Math.min(size, sniffBytes)) return changed;
+		if (!bytes) return { result: missing(key) };
+		if (bytes.byteLength !== Math.min(size, sniffBytes)) return { result: changed };
 	} else {
 		bytes = await storage.get(key);
-		if (!bytes) return missing(key);
+		if (!bytes) return { result: missing(key) };
 		size = bytes.byteLength;
 	}
 	if (bytes.byteLength < size) {
@@ -139,12 +157,24 @@ async function check(
 				!imageDimensions(bytes));
 		if (needAll) {
 			const whole = await storage.get(key);
-			if (!whole) return missing(key);
-			if (whole.byteLength !== size) return changed;
+			if (!whole) return { result: missing(key) };
+			if (whole.byteLength !== size) return { result: changed };
 			bytes = whole;
 		}
 	}
-	return validateUploadContent(bytes, policy, { ...options, size });
+	return { bytes, size, options };
+}
+
+/** Copies with the validated type, and refuses a driver that kept another one. */
+async function promoteCopy(storage: Storage, from: string, to: string, contentType: string) {
+	await storage.copy(from, to, { contentType });
+	const stored = (await storage.stat?.(to))?.contentType;
+	if (stored !== undefined && stored.toLowerCase() !== contentType.toLowerCase()) {
+		await storage.delete(to);
+		throw new Error(
+			`Storage kept Content-Type ${stored} for ${to}; its copy() must apply contentType`,
+		);
+	}
 }
 
 /**
@@ -171,13 +201,15 @@ export async function finalizeUpload(
 	const checking = `${CHECKING_PREFIX}${crypto.randomUUID()}`;
 	await storage.copy(upload, checking);
 	try {
-		const result = await check(storage, checking, policy, declaredType, sniffBytes);
+		const { result, whole } = await check(storage, checking, policy, declaredType, sniffBytes);
 		if (!result.ok) {
 			if (deleteOnFailure) await storage.delete(upload);
 			return result;
 		}
-		if (result.sanitized) await storage.put(key, result.sanitized, result.contentType);
-		else await storage.copy(checking, key);
+		// the key is written with the validated type, never the one the client sent
+		const body = result.sanitized ?? whole;
+		if (body) await storage.put(key, body, result.contentType);
+		else await promoteCopy(storage, checking, key, result.contentType);
 		await storage.delete(upload);
 		return { ...result, key };
 	} finally {

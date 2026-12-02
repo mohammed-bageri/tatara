@@ -79,6 +79,35 @@ describe.skipIf(!S3)("s3Storage on an S3 server", () => {
 		expect(await store.stat(form.uploadKey)).toBeNull();
 	});
 
+	it("promotes with the validated Content-Type, not the one the client sent", async () => {
+		const small = `t/${run}.txt`;
+		const asHtml = await store.uploadForm(quarantineKey(small), {
+			contentType: "text/html",
+			maxBytes: 1000,
+		});
+		expect(
+			(await post(asHtml, new TextEncoder().encode("<script>alert(1)</script>"), "text/html"))
+				.status,
+		).toBe(204);
+		expect(
+			await finalizeUpload(store, small, { allowedTypes: ["text/plain"], maxBytes: 1000 }),
+		).toMatchObject({ ok: true });
+		expect((await store.stat(small))?.contentType).toBe("text/plain; charset=utf-8");
+		// larger than the sniffed head, so promoted by a server-side copy
+		const big = `t/${run}.png`;
+		const png = new Uint8Array(200_000);
+		png.set(PNG);
+		const asSvg = await store.uploadForm(quarantineKey(big), {
+			contentType: "image/svg+xml",
+			maxBytes: 300_000,
+		});
+		expect((await post(asSvg, png, "image/svg+xml")).status).toBe(204);
+		expect(
+			await finalizeUpload(store, big, { allowedTypes: ["image/png"], maxBytes: 300_000 }),
+		).toMatchObject({ ok: true });
+		expect((await store.stat(big))?.contentType).toBe("image/png");
+	});
+
 	it("multipart: presigned parts, then complete", async () => {
 		const key = `big/${run}.bin`;
 		const upload = await store.createMultipartUpload(key, {
@@ -151,6 +180,12 @@ describe.skipIf(!GCS)("gcsStorage on fake-gcs-server", () => {
 			"p/3",
 		]);
 		expect(await store.getStream("p/none")).toBeNull();
+	});
+
+	it("copy replaces the Content-Type when asked", async () => {
+		await store.put(`c/${run}`, "x", "text/html");
+		await store.copy(`c/${run}`, `c/${run}-copy`, { contentType: "text/plain" });
+		expect((await store.stat(`c/${run}-copy`))?.contentType).toBe("text/plain");
 	});
 
 	it("resumable uploads finish with the last chunk and pass finalize", async () => {

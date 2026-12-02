@@ -222,8 +222,9 @@ export function gcsStorage({
 			if (!res.ok && res.status !== 499 && res.status !== 404)
 				throw new Error(`Could not abort the upload of "${key}": ${res.status}`);
 		},
-		async copy(fromKey, toKey) {
-			await file(fromKey).copy(file(toKey));
+		async copy(fromKey, toKey, { contentType } = {}) {
+			if (contentType) await file(fromKey).copy(file(toKey), { contentType });
+			else await file(fromKey).copy(file(toKey));
 		},
 	};
 }

@@ -42,6 +42,7 @@ export {
 	assertKey,
 	type BucketStorage,
 	type ByteRange,
+	type CopyOptions,
 	collect,
 	DEFAULT_URL_EXPIRY_SECONDS,
 	type DownloadUrlOptions,

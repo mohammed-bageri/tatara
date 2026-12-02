@@ -227,3 +227,78 @@ describe("finalizeUpload", () => {
 		});
 	});
 });
+
+/** Keeps each object's Content-Type, as bucket drivers do; `copyKeepsType` mimics one that ignores the override. */
+function typedStore({ copyKeepsType = false } = {}) {
+	const objects = new Map<string, { body: Uint8Array; type?: string }>();
+	const store: Storage = {
+		async put(key, body, contentType) {
+			const bytes = typeof body === "string" ? new TextEncoder().encode(body) : body;
+			objects.set(key, { body: bytes, ...(contentType ? { type: contentType } : {}) });
+		},
+		async get(key) {
+			return objects.get(key)?.body ?? null;
+		},
+		async delete(key) {
+			objects.delete(key);
+		},
+		url: async (key) => key,
+		uploadUrl: async (key) => key,
+		list: async () => [...objects.keys()].map((key) => ({ key })),
+		async copy(from, to, options) {
+			const o = objects.get(from);
+			if (!o) throw new Error("missing");
+			const type = copyKeepsType ? o.type : (options?.contentType ?? o.type);
+			objects.set(to, { body: o.body, ...(type ? { type } : {}) });
+		},
+		async stat(key) {
+			const o = objects.get(key);
+			return o ? { size: o.body.byteLength, ...(o.type ? { contentType: o.type } : {}) } : null;
+		},
+		async getStream(key, range) {
+			const o = objects.get(key);
+			if (!o) return null;
+			return new Response(
+				o.body.subarray(range?.start ?? 0, (range?.end ?? o.body.byteLength - 1) + 1) as BlobPart,
+			).body;
+		},
+	};
+	return { store, objects };
+}
+
+describe("finalizeUpload stores the validated type, not the client's", () => {
+	const textPolicy = { allowedTypes: ["text/plain", "image/png"], maxBytes: 1_000_000 };
+
+	it("text uploaded as text/html is promoted as text/plain", async () => {
+		const { store, objects } = typedStore();
+		await store.put(quarantineKey("t.txt"), "<html><script>alert(1)</script></html>", "text/html");
+		expect(await finalizeUpload(store, "t.txt", textPolicy)).toMatchObject({
+			ok: true,
+			contentType: "text/plain; charset=utf-8",
+		});
+		expect(objects.get("t.txt")?.type).toBe("text/plain; charset=utf-8");
+	});
+
+	it("a large binary promoted by copy gets the validated type", async () => {
+		const { store, objects } = typedStore();
+		const big = new Uint8Array(200_000);
+		big.set(PNG);
+		await store.put(quarantineKey("a.png"), big, "image/svg+xml");
+		expect(await finalizeUpload(store, "a.png", textPolicy)).toMatchObject({
+			ok: true,
+			contentType: "image/png",
+		});
+		expect(objects.get("a.png")?.type).toBe("image/png");
+	});
+
+	it("refuses a driver whose copy keeps the client's type", async () => {
+		const { store, objects } = typedStore({ copyKeepsType: true });
+		const big = new Uint8Array(200_000);
+		big.set(PNG);
+		await store.put(quarantineKey("a.png"), big, "text/html");
+		await expect(finalizeUpload(store, "a.png", textPolicy)).rejects.toThrow(
+			/kept Content-Type text\/html/,
+		);
+		expect(objects.has("a.png")).toBe(false);
+	});
+});

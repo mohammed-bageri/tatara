@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { validateSvg } from "./svg.ts";
+import { looksLikeSvg, validateSvg } from "./svg.ts";
 
 const svg = (body: string, attrs = 'width="10" height="20"') =>
 	`<svg xmlns="http://www.w3.org/2000/svg" ${attrs}>${body}</svg>`;
@@ -111,5 +111,31 @@ describe("validateSvg", () => {
 			sanitize: true,
 		});
 		expect(result.ok && result.svg).toContain('font-family="a &amp; &quot;b&lt;"');
+	});
+});
+
+describe("validateSvg on pathological input", () => {
+	const quick = (input: string) => {
+		const started = performance.now();
+		validateSvg(input);
+		looksLikeSvg(new TextEncoder().encode(input));
+		return performance.now() - started;
+	};
+
+	it.each([
+		["an unterminated prolog of comments", `${"<!--a-->".repeat(50_000)}<!--`],
+		["nested processing instructions", `${"<?a ".repeat(100_000)}`],
+		["a DOCTYPE without end", `<!DOCTYPE svg [${"<!ENTITY a 'b'>".repeat(50_000)}`],
+		[
+			"a long function-name run",
+			`<svg xmlns="http://www.w3.org/2000/svg"><rect fill="${"a".repeat(300_000)}("/></svg>`,
+		],
+		[
+			"many url( without a close",
+			`<svg xmlns="http://www.w3.org/2000/svg"><rect fill="${"url(".repeat(100_000)}"/></svg>`,
+		],
+		["a huge XML declaration", `<?xml version="1.0"${" ".repeat(300_000)}x?><svg/>`],
+	])("finishes quickly on %s", (_name, input) => {
+		expect(quick(input)).toBeLessThan(1000);
 	});
 });

@@ -24,6 +24,10 @@ export interface StoredObject {
 	size?: number;
 }
 
+export interface CopyOptions {
+	contentType?: string;
+}
+
 /** What `stat` knows about an object without reading it. */
 export interface ObjectInfo {
 	size: number;
@@ -138,7 +142,8 @@ export interface Storage {
 	 * @deprecated iterate with `objects(prefix)` (or `listObjects(storage, prefix)`), or page with `listPage`
 	 */
 	list(prefix?: string): Promise<StoredObject[]>;
-	copy(fromKey: string, toKey: string): Promise<void>;
+	/** `contentType` replaces the copy's Content-Type (tatara drivers; local keeps no types) */
+	copy(fromKey: string, toKey: string, options?: CopyOptions): Promise<void>;
 	/** bucket drivers only: create the bucket when missing; true when it was created */
 	ensureBucket?(): Promise<boolean>;
 

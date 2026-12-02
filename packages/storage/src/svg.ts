@@ -307,17 +307,32 @@ function decodeEntities(value: string): string {
 /** The reason a presentation value is unsafe, or null: no CSS escapes, at-rules or comments, no function but colours, transforms and `url(#id)`. */
 function valueProblem(value: string, where: string): string | null {
 	if (/[\\@]|\/\*/.test(value)) return `escape, at-rule or comment in ${where}`;
-	for (const match of value.matchAll(/([A-Za-z-]*)\s*\(/g)) {
-		const fn = (match[1] ?? "").toLowerCase();
+	// an unclosed url( would swallow what follows; checked first, so url( targets cannot nest
+	let depth = 0;
+	for (const ch of value) {
+		if (ch === "(") depth++;
+		else if (ch === ")" && --depth < 0) break;
+	}
+	if (depth !== 0) return `unbalanced parentheses in ${where}`;
+	// each function name sits between the previous "(" and this one: a linear scan, no regex
+	let from = 0;
+	for (let open = value.indexOf("("); open !== -1; open = value.indexOf("(", open + 1)) {
+		let start = open;
+		while (start > from && /\s/.test(value.charAt(start - 1))) start--;
+		let name = start;
+		while (name > from && /[A-Za-z-]/.test(value.charAt(name - 1))) name--;
+		const fn = value.slice(name, start).toLowerCase();
 		if (!FUNCTIONS.has(fn)) return `${fn || "a bare"}() in ${where}`;
+		if (fn === "url") {
+			const close = value.indexOf(")", open);
+			const target = value
+				.slice(open + 1, close)
+				.trim()
+				.replace(/^(["'])(.*)\1$/, "$2");
+			if (!LOCAL_REF.test(target)) return `url() to something other than #id in ${where}`;
+		}
+		from = open + 1;
 	}
-	for (const match of value.matchAll(/url\s*\(([^)]*)\)/gi)) {
-		const target = (match[1] ?? "").trim().replace(/^(["'])(.*)\1$/, "$2");
-		if (!LOCAL_REF.test(target)) return `url() to something other than #id in ${where}`;
-	}
-	// an unclosed url( would swallow what follows
-	if ((value.match(/\(/g) ?? []).length !== (value.match(/\)/g) ?? []).length)
-		return `unbalanced parentheses in ${where}`;
 	return null;
 }
 
@@ -493,7 +508,8 @@ const DECLARATION =
 
 /** The bytes were scanned as UTF-8, so the declaration may name no other encoding. */
 function checkDeclaration(content: string): void {
-	const match = DECLARATION.exec(content);
+	// a real declaration is short; the cap keeps the regex below linear in practice
+	const match = content.length <= 256 ? DECLARATION.exec(content) : null;
 	if (!match) unsafe("malformed XML declaration");
 	const encoding = match[3];
 	if (encoding !== undefined && encoding.toLowerCase() !== "utf-8") unsafe(`encoding ${encoding}`);
@@ -567,12 +583,43 @@ function walk(source: string, policy: Policy): { svg: string; root: Tag } {
 	return { svg: out, root };
 }
 
-/** The first element's local name after the prolog: decides whether the text is an SVG at all. */
+/** How far into a document `rootElement` looks for the root; prologs are short. */
+const MAX_PROLOG = 1024 * 1024;
+
+/**
+ * The first element's local name after the prolog (whitespace, `<?…?>`, comments, a DOCTYPE),
+ * which decides whether the text is an SVG at all. A linear scan: no regex can backtrack here.
+ */
 function rootElement(source: string): string | null {
-	const prolog =
-		/^\s*(?:(?:<\?[\s\S]*?\?>|<!--[\s\S]*?-->|<!DOCTYPE[^>[]*(?:\[[\s\S]*?\])?\s*>)\s*)*<([A-Za-z_][\w.:-]*)/i;
-	const name = prolog.exec(source)?.[1];
-	return name ? split(name)[1] : null;
+	const text = source.length > MAX_PROLOG ? source.slice(0, MAX_PROLOG) : source;
+	let i = 0;
+	for (;;) {
+		while (i < text.length && /\s/.test(text.charAt(i))) i++;
+		if (text.charAt(i) !== "<") return null;
+		if (text.startsWith("<?", i)) {
+			const end = text.indexOf("?>", i + 2);
+			if (end === -1) return null;
+			i = end + 2;
+		} else if (text.startsWith("<!--", i)) {
+			const end = text.indexOf("-->", i + 4);
+			if (end === -1) return null;
+			i = end + 3;
+		} else if (text.slice(i, i + 9).toUpperCase() === "<!DOCTYPE") {
+			// an internal subset runs to "]", then the declaration ends at ">"
+			const close = text.indexOf(">", i);
+			const subset = text.indexOf("[", i);
+			if (subset !== -1 && (close === -1 || subset < close)) {
+				const end = text.indexOf("]", subset);
+				if (end === -1) return null;
+				i = text.indexOf(">", end);
+			} else i = close;
+			if (i === -1) return null;
+			i++;
+		} else {
+			const name = NAME.exec(text.slice(i + 1, i + 257))?.[0];
+			return name ? split(name)[1] : null;
+		}
+	}
 }
 
 const UTF16_32_BOMS = [

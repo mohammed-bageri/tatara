@@ -307,13 +307,14 @@ export function s3Storage({
 				if ((error as { name?: string }).name !== "NoSuchUpload") throw error;
 			}
 		},
-		async copy(fromKey, toKey) {
+		async copy(fromKey, toKey, { contentType } = {}) {
 			const source = assertKey(fromKey).split("/").map(encodeURIComponent).join("/");
 			await client.send(
 				new CopyObjectCommand({
 					Bucket: bucket,
 					CopySource: `${bucket}/${source}`,
 					Key: assertKey(toKey),
+					...(contentType ? { MetadataDirective: "REPLACE", ContentType: contentType } : {}),
 				}),
 			);
 		},
