@@ -21,7 +21,6 @@ const CHANGED: Record<string, string> = {
 		'the email sender is `email: { send: sendNotificationEmail }` (import it from "#core/email/send"), so notification emails are queued with their idempotency key, org, language and an unsubscribe link',
 	"src/apps/api/server.ts":
 		'without the jobs add-on, the api process works the queue: `const emailRunner = runEmailQueue(emailQueue, { logger })` and `onShutdown("email-queue", () => emailRunner.stop(), { phase: "drain" })`',
-		"a new app's version tests the queue, suppressions and unsubscribe link",
 	"src/core/config/env.ts":
 		"add EMAIL_UNSUBSCRIBE_SECRET and MAILGUN_WEBHOOK_SIGNING_KEY as a new app has them",
 	".env.example": "add EMAIL_UNSUBSCRIBE_SECRET and MAILGUN_WEBHOOK_SIGNING_KEY",
