@@ -12,6 +12,7 @@ import {
 	SYSTEM_ACTOR,
 } from "./define.ts";
 import type { DeliveryClaim, EventStore, NewEvent } from "./store.ts";
+import { deliverySpan } from "./telemetry.ts";
 
 /** The jobs topic the relay publishes event ids on; `events.consumer` handles it. */
 export const EVENTS_TOPIC = "events.dispatch";
@@ -433,10 +434,14 @@ export function createEvents<
 			: undefined;
 		try {
 			try {
-				await sub.handle(event, {
-					logger: logger.child({ subscriber: sub.name, eventId: event.id }),
-					attempt: attempts + 1,
-				});
+				await deliverySpan(
+					{ event: event.name, eventId: event.id, subscriber: sub.name, attempt: attempts + 1 },
+					() =>
+						sub.handle(event, {
+							logger: logger.child({ subscriber: sub.name, eventId: event.id }),
+							attempt: attempts + 1,
+						}),
+				);
 			} finally {
 				clearInterval(renew);
 			}
