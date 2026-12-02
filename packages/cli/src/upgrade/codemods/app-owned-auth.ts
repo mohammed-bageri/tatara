@@ -1,4 +1,3 @@
-import { glob } from "tinyglobby";
 import type { Codemod } from "../codemods.ts";
 import type { UpgradeContext } from "../context.ts";
 import { MERGED_IN_0_10, MOVED_IN_0_10 } from "../moves.ts";
@@ -125,7 +124,7 @@ export const appOwnedAuth: Codemod = {
 		if (config.addons.includes("admin")) await addStaff(ctx);
 
 		// the app's own files in src/core/auth now sit in core but belong to the users module
-		const leftovers = await glob(["src/core/auth/**/*.ts"], { cwd: ctx.project.root });
+		const leftovers = await ctx.list(["src/core/auth/**/*.ts"]);
 		if (leftovers.length > 0)
 			ctx.report.notes.push(
 				`Move these into src/modules/users (core must not hold auth flows): ${leftovers.join(", ")}`,

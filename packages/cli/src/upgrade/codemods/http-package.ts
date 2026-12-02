@@ -1,4 +1,3 @@
-import { glob } from "tinyglobby";
 import { versionOf } from "../../paths.ts";
 import type { Codemod } from "../codemods.ts";
 import type { UpgradeContext } from "../context.ts";
@@ -44,10 +43,7 @@ async function outsideImporters(ctx: UpgradeContext): Promise<string[]> {
 		`["'](${specifiers.map((s) => s.replace(/[/.]/g, "\\$&")).join("|")})["']`,
 	);
 	const out: string[] = [];
-	for (const path of await glob(["src/**/*.ts", "tests/**/*.ts"], {
-		cwd: ctx.project.root,
-		ignore: ["src/generated/**"],
-	})) {
+	for (const path of await ctx.list(["src/**/*.ts", "tests/**/*.ts"])) {
 		if (group.has(path)) continue;
 		if (pattern.test(await ctx.read(path))) out.push(path);
 	}

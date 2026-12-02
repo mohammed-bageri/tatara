@@ -44,8 +44,9 @@
 		"ioredis": "^6.0.0",
 		"croner": "^10.0.1",
 		"zod": "^4.6.7",
-		"@tatara/core": "^0.2.1",
-		"kafkajs": "^2.2.4"
+		"@tatara/core": "^0.2.3",
+		"kafkajs": "^2.2.4",
+		"@opentelemetry/api": "^1.10.0"
 	},
 	"devDependencies": {
 		"bullmq": "^6.3.15",
@@ -56,7 +57,11 @@
 		"pino": "^10.4.0",
 		"kafkajs": "^2.2.4",
 		"pg": "^8.23.1",
-		"@types/pg": "8.23.1"
+		"@types/pg": "8.23.1",
+		"@opentelemetry/api": "^1.10.0",
+		"@opentelemetry/sdk-metrics": "^3.0.0",
+		"@opentelemetry/sdk-node": "^0.300.0",
+		"@opentelemetry/sdk-trace": "^3.0.0"
 	},
 	"publishConfig": {
 		"access": "public"
@@ -90,6 +95,9 @@
 			"optional": true
 		},
 		"kafkajs": {
+			"optional": true
+		},
+		"@opentelemetry/api": {
 			"optional": true
 		}
 	}

@@ -12,7 +12,7 @@ function redis(): CacheStore {
 	const client = new Redis(env.REDIS_URL, { lazyConnect: true, maxRetriesPerRequest: 3 });
 	onShutdown("cache", async () => {
 		await client.quit();
-	});
+	}, { phase: "close" });
 	return redisStore(client);
 }
 

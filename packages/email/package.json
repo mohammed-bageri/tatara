@@ -13,6 +13,14 @@
 		"./commands": {
 			"types": "./dist/commands.d.mts",
 			"import": "./dist/commands.mjs"
+		},
+		"./drizzle": {
+			"types": "./dist/drizzle.d.mts",
+			"import": "./dist/drizzle.mjs"
+		},
+		"./prisma": {
+			"types": "./dist/prisma.d.mts",
+			"import": "./dist/prisma.mjs"
 		}
 	},
 	"files": [
@@ -29,15 +37,22 @@
 	},
 	"peerDependencies": {
 		"nodemailer": "^10.1.1",
-		"@tatara/core": "^0.2.1",
-		"zod": "^4.6.7"
+		"@tatara/core": "^0.2.3",
+		"zod": "^4.6.7",
+		"drizzle-orm": "^0.45.4"
+	},
+	"peerDependenciesMeta": {
+		"drizzle-orm": {
+			"optional": true
+		}
 	},
 	"devDependencies": {
 		"nodemailer": "^10.1.1",
 		"@tatara/core": "workspace:^",
 		"pino": "^10.4.0",
 		"@types/nodemailer": "^8.0.2",
-		"zod": "^4.6.7"
+		"zod": "^4.6.7",
+		"drizzle-orm": "^0.45.4"
 	},
 	"publishConfig": {
 		"access": "public"

@@ -41,3 +41,40 @@ model PushToken {
   @@index([userId], map: "push_tokens_user")
   @@map("push_tokens")
 }
+
+// One user's notification preferences in one org; no row means the defaults.
+model NotificationPreference {
+  orgId      String   @map("org_id") @db.VarChar(255)
+  userId     String   @map("user_id") @db.VarChar(255)
+  // category → channel → on/off; a channel not listed keeps the category's default
+  channels   Json
+  // "HH:MM" in timezone; both null when there are no quiet hours
+  quietStart String?  @map("quiet_start") @db.VarChar(5)
+  quietEnd   String?  @map("quiet_end") @db.VarChar(5)
+  timezone   String   @db.VarChar(64)
+  digest     String   @db.VarChar(16)
+  digestHour Int      @map("digest_hour")
+  updatedAt  DateTime @default(now()) @updatedAt @map("updated_at")
+
+  @@id([orgId, userId])
+  @@map("notification_preferences")
+}
+
+// Channels held back by quiet hours or for a digest, until release_at.
+model DeferredNotification {
+  id           String   @id @db.VarChar(36)
+  orgId        String   @map("org_id") @db.VarChar(255)
+  userId       String   @map("user_id") @db.VarChar(255)
+  notification String   @db.VarChar(255)
+  channel      String   @db.VarChar(16)
+  data         Json?
+  // the delivery's idempotency key: one deferral per key and channel
+  key          String   @map("idempotency_key") @db.VarChar(255)
+  digest       Boolean
+  releaseAt    DateTime @map("release_at")
+  createdAt    DateTime @default(now()) @map("created_at")
+
+  @@unique([key, channel], map: "deferred_notifications_key")
+  @@index([releaseAt], map: "deferred_notifications_due")
+  @@map("deferred_notifications")
+}

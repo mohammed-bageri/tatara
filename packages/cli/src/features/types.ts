@@ -1,9 +1,15 @@
+import type { RegistryKind } from "../project/config.ts";
+
 export type Orm = "drizzle" | "prisma";
 export type Database = "postgres" | "mysql";
 export type AuthProvider = "better-auth" | "none";
 export type AuthMethod = "email-otp" | "phone-otp" | "password" | "keycloak" | "orgs";
 export type Addon =
 	| "authz"
+	| "api-keys"
+	| "entitlements"
+	| "audit"
+	| "delete-guards"
 	| "jobs"
 	| "temporal"
 	| "events"
@@ -44,6 +50,8 @@ export interface EnvVar {
 	comment?: string;
 	/** only written to .env files (used by compose), not validated by the app */
 	composeOnly?: boolean;
+	/** an optional variable that becomes required when another has one of these values */
+	requiredWhen?: { key: string; values: string[] };
 }
 
 export interface ComposeService {
@@ -97,6 +105,8 @@ export interface Feature {
 	/** markdown appended to AGENTS.md */
 	agents?: string;
 	variants?: FeatureVariant[];
+	/** tatara.json `registries` the feature declares, so `tatara sync` discovers its module files */
+	registries?: RegistryKind[];
 	/** template directory under templates/features; defaults to id */
 	templateDir?: string;
 }

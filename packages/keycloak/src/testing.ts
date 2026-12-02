@@ -9,6 +9,10 @@ export interface KeycloakTokenOptions {
 	roles?: string[];
 	organization?: string[] | Record<string, unknown>;
 	username?: string;
+	/** emits `client_id`, as Keycloak does for client-credentials (service account) tokens */
+	clientId?: string;
+	/** any other claims, applied last */
+	claims?: Record<string, unknown>;
 	issuer?: string;
 	audience?: string;
 	expiresIn?: string | number;
@@ -31,6 +35,8 @@ export async function useTestKeys(verifier: KeycloakVerifier): Promise<KeycloakT
 			preferred_username: options.username ?? `user-${sub.slice(0, 8)}`,
 			roles: options.roles ?? ["user"],
 			...(options.organization ? { organization: options.organization } : {}),
+			...(options.clientId ? { client_id: options.clientId } : {}),
+			...options.claims,
 		})
 			.setProtectedHeader({ alg: "RS256", kid: "test" })
 			.setSubject(sub)

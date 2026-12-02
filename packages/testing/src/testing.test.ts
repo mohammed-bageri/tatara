@@ -265,6 +265,18 @@ describe.skipIf(!DATABASE_URL)("Postgres", () => {
 		expect(await query(url, "select count(*)::int as n from lookup")).toEqual([{ n: 0 }]);
 	});
 
+	it("cleanDatabase restarts the sequence of a table left empty", async () => {
+		const url = `${baseUrl}_w1`;
+		await cleanDatabase(url);
+		// the row is gone but the sequence moved on, as after a rolled-back insert
+		await query(url, "insert into parent (name) values ('x'); delete from parent");
+		await cleanDatabase(url);
+		expect(await query(url, "insert into parent (name) values ('y') returning id")).toEqual([
+			{ id: 1 },
+		]);
+		await cleanDatabase(url);
+	});
+
 	it("cleanDatabase with roots cleans them and what references them, and keeps the rest", async () => {
 		const url = `${baseUrl}_w2`;
 		await query(

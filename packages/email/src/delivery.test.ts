@@ -3,6 +3,7 @@ import { pino } from "pino";
 import { describe, expect, it, vi } from "vitest";
 import {
 	createEmailButton,
+	createEmailButtonOutline,
 	createLanguageResolver,
 	createMailgunWebhook,
 	createSuppressionList,
@@ -13,6 +14,7 @@ import {
 	hashVariables,
 	type Mailer,
 	memoryEmailQueueStore,
+	memoryReplayGuard,
 	memorySuppressionStore,
 	missingVariables,
 	substitutePlaceholders,
@@ -23,6 +25,18 @@ import {
 const logger = pino({ level: "silent" });
 
 describe("the suppression list", () => {
+	it("lets a bounce or complaint replace an unsubscribe, never the reverse", async () => {
+		const store = memorySuppressionStore();
+		const list = createSuppressionList(store);
+		await list.suppress({ orgId: "o", address: "a@x", reason: "unsubscribed", sourceJobId: "j1" });
+		await list.suppress({ orgId: "o", address: "a@x", reason: "complained", sourceJobId: "j2" });
+		await list.suppress({ orgId: "o", address: "a@x", reason: "unsubscribed", sourceJobId: "j3" });
+		await list.suppress({ orgId: "o", address: "a@x", reason: "bounced", sourceJobId: "j4" });
+		expect(store.rows).toEqual([
+			{ orgId: "o", hash: emailHash("a@x"), reason: "complained", sourceJobId: "j2" },
+		]);
+	});
+
 	it("keys by a normalised address hash and keeps the first reason", async () => {
 		const store = memorySuppressionStore();
 		const list = createSuppressionList(store);
@@ -246,6 +260,19 @@ describe("the Mailgun webhook", () => {
 	});
 });
 
+describe("memoryReplayGuard", () => {
+	it("refuses a key until its ttl is over or it is deleted", async () => {
+		let t = 0;
+		const guard = memoryReplayGuard(() => t);
+		expect(await guard.add("k", 1, { ttlMs: 100 })).toBe(true);
+		expect(await guard.add("k", 1, { ttlMs: 100 })).toBe(false);
+		t = 100;
+		expect(await guard.add("k", 1, { ttlMs: 100 })).toBe(true);
+		await guard.del("k");
+		expect(await guard.add("k", 1, { ttlMs: 100 })).toBe(true);
+	});
+});
+
 describe("the layout", () => {
 	const branding = { companyName: "Acme <Co>", supportEmail: "help@acme.test" };
 
@@ -271,6 +298,28 @@ describe("the layout", () => {
 		expect(html).not.toContain("Unsubscribe");
 		expect(textDirection("he-IL")).toBe("rtl");
 		expect(createEmailButton("Go <now>", "https://x")).toContain("Go &lt;now&gt;");
+	});
+
+	it("drops a primaryColor or language that could break out of CSS or the attribute", () => {
+		const color = "red; } body { display: none";
+		const html = wrapEmailContent(
+			"x",
+			{ ...branding, primaryColor: color },
+			{
+				language: 'en" onload="alert(1)',
+			},
+		);
+		expect(html).not.toContain(color);
+		expect(html).not.toContain("onload");
+		expect(html).toContain('<html lang="en" dir="ltr">');
+		expect(html).toContain("background-color: #000000");
+		expect(wrapEmailContent("x", { ...branding, primaryColor: "navy" })).toContain("navy");
+		expect(wrapEmailContent("x", branding, { language: "ar-SA" })).toContain(
+			'lang="ar-SA" dir="rtl"',
+		);
+		const button = createEmailButton("Go", "https://x", '#fff" onclick="x');
+		expect(button).not.toContain("onclick");
+		expect(createEmailButtonOutline("Go", "https://x", "url(x)")).not.toContain("url(x)");
 	});
 });
 

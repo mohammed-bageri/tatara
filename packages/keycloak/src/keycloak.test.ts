@@ -1,9 +1,9 @@
 import { betterAuth } from "better-auth";
 import { memoryAdapter } from "better-auth/adapters/memory";
 import { bearer, organization } from "better-auth/plugins";
-import { generateKeyPair, SignJWT } from "jose";
+import { exportJWK, generateKeyPair, SignJWT } from "jose";
 import { pino } from "pino";
-import { beforeEach, describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import {
 	keycloakPrincipal,
 	keycloakTokens,
@@ -34,11 +34,40 @@ const empty = (): Db => ({
 });
 let db = empty();
 
+type CreateHook = (model: string, data: Record<string, unknown>) => void | Promise<void>;
+let beforeCreate: CreateHook | undefined;
+let uniqueViolations = 0;
+
+/** The memory adapter plus the primary-key and email uniqueness a real database enforces. */
+function uniqueMemoryAdapter(): ReturnType<typeof memoryAdapter> {
+	const base = memoryAdapter(db);
+	return (options) => {
+		const adapter = base(options);
+		return {
+			...adapter,
+			async create(input) {
+				const data = input.data as Record<string, unknown>;
+				await beforeCreate?.(input.model, data);
+				const rows = db[input.model] ?? [];
+				const taken =
+					(data.id !== undefined && rows.some((r) => r.id === data.id)) ||
+					(input.model === "user" && rows.some((r) => r.email === data.email));
+				if (taken) {
+					uniqueViolations++;
+					// drizzle wraps the driver error, so the pg code sits on `cause`
+					throw new Error("Failed query", { cause: { code: "23505" } });
+				}
+				return adapter.create(input);
+			},
+		};
+	};
+}
+
 function makeAuth(organizations: boolean) {
 	return betterAuth({
 		secret: "test-secret-that-is-at-least-32-characters",
 		baseURL: "http://localhost",
-		database: memoryAdapter(db),
+		database: uniqueMemoryAdapter(),
 		plugins: [bearer(), organization(), keycloakTokens({ verifier, logger, organizations })],
 	});
 }
@@ -48,11 +77,43 @@ const principalOf = async (token: string, organizations = false) =>
 
 beforeEach(() => {
 	db = empty();
+	beforeCreate = undefined;
+	uniqueViolations = 0;
+});
+
+afterEach(() => {
+	vi.unstubAllGlobals();
 });
 
 describe("keycloakVerifier", () => {
 	it("derives the realm issuer", () => {
 		expect(verifier.issuer).toBe("http://keycloak.test/realms/app");
+	});
+
+	it("fetches keys from jwksUrl when given", async () => {
+		const { publicKey, privateKey } = await generateKeyPair("RS256");
+		const jwk = { ...(await exportJWK(publicKey)), kid: "k1", alg: "RS256" };
+		const fetchMock = vi.fn(async (_input: RequestInfo | URL) => Response.json({ keys: [jwk] }));
+		vi.stubGlobal("fetch", fetchMock);
+		const custom = keycloakVerifier({
+			url: "https://auth.example.com",
+			realm: "app",
+			audience: "app-api",
+			jwksUrl: "http://keycloak.internal:8080/realms/app/protocol/openid-connect/certs",
+		});
+		const token = await new SignJWT({})
+			.setProtectedHeader({ alg: "RS256", kid: "k1" })
+			.setSubject("s1")
+			.setIssuer(custom.issuer)
+			.setAudience("app-api")
+			.setExpirationTime("5m")
+			.sign(privateKey);
+		expect((await custom.verify(token)).sub).toBe("s1");
+		expect(String(fetchMock.mock.calls[0]?.[0])).toBe(
+			"http://keycloak.internal:8080/realms/app/protocol/openid-connect/certs",
+		);
+		// the issuer stays the public URL
+		expect(custom.issuer).toBe("https://auth.example.com/realms/app");
 	});
 });
 
@@ -103,13 +164,59 @@ describe("keycloakTokens + keycloakPrincipal", () => {
 		expect(await keycloakPrincipal(auth, "Bearer not-a-token")).toBeNull();
 	});
 
-	it("treats service-account tokens as services without a user row", async () => {
+	it.each([
+		["client_id", { clientId: "billing" }],
+		["the pre-25 clientId", { claims: { clientId: "billing" } }],
+	])(
+		"treats a client-credentials token (%s) as a service without a user row",
+		async (_l, options) => {
+			const sub = crypto.randomUUID();
+			const principal = await principalOf(
+				await keycloakToken({ sub, username: "service-account-billing", ...options }),
+			);
+			expect(principal).toMatchObject({ userId: sub, kind: "service" });
+			expect(db.user).toHaveLength(0);
+		},
+	);
+
+	it.each([
+		["typ Bearer and azp, as on every access token", { claims: { typ: "Bearer", azp: "web" } }],
+		["a service-account- username without client_id", { username: "service-account-billing" }],
+		["client_id from a custom mapper", { clientId: "web" }],
+	])("keeps a user token with %s a user", async (_l, options) => {
 		const sub = crypto.randomUUID();
-		const principal = await principalOf(
-			await keycloakToken({ sub, username: "service-account-billing" }),
-		);
-		expect(principal).toMatchObject({ userId: sub, kind: "service" });
-		expect(db.user).toHaveLength(0);
+		const principal = await principalOf(await keycloakToken({ sub, ...options }));
+		expect(principal).toMatchObject({ userId: sub, kind: "user" });
+		expect(db.user?.map((u) => u.id)).toEqual([sub]);
+	});
+
+	it("creates one user and one account for concurrent first requests", async () => {
+		const sub = crypto.randomUUID();
+		const token = await keycloakToken({ sub, organization: ["org-1"] });
+		// every request reads "no user" before any of them writes
+		beforeCreate = () => new Promise((resolve) => setTimeout(resolve, 5));
+		const principals = await Promise.all(Array.from({ length: 5 }, () => principalOf(token, true)));
+		expect(principals.map((p) => p?.kind)).toEqual(Array(5).fill("user"));
+		expect(uniqueViolations).toBeGreaterThan(0);
+		expect(db.user?.filter((u) => u.id === sub)).toHaveLength(1);
+		expect(db.account?.filter((a) => a.userId === sub)).toHaveLength(1);
+		expect(db.organization).toHaveLength(1);
+	});
+
+	it("rethrows database errors that are not a lost race", async () => {
+		beforeCreate = () => {
+			throw new Error("connection refused");
+		};
+		await expect(principalOf(await keycloakToken())).rejects.toThrow("connection refused");
+	});
+
+	it("adds the missing keycloak account to an existing user", async () => {
+		const sub = crypto.randomUUID();
+		db.user?.push({ id: sub, email: `${sub}@example.com`, name: "x", emailVerified: true });
+		await principalOf(await keycloakToken({ sub, email: `${sub}@example.com` }));
+		expect(db.account?.filter((a) => a.userId === sub)).toMatchObject([
+			{ providerId: "keycloak", accountId: sub },
+		]);
 	});
 
 	it("rejects a token whose email belongs to another account", async () => {

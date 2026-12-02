@@ -1,5 +1,5 @@
 import { organizationIdFromKey } from "./keys.ts";
-import type { Storage } from "./storage.ts";
+import { collect, listObjects, type Storage } from "./storage.ts";
 
 /**
  * The app's object metadata (its file rows and the owners they belong to), so reconciliation
@@ -47,7 +47,7 @@ export async function findOrphanObjects({
 	batchSize = 500,
 	now = Date.now,
 }: FindOrphansOptions): Promise<OrphanObject[]> {
-	const owned = (await storage.list(prefix)).flatMap((obj) => {
+	const owned = (await collect(listObjects(storage, prefix))).flatMap((obj) => {
 		const ownerId = ownerOf(obj.key);
 		return ownerId ? [{ ...obj, ownerId }] : [];
 	});

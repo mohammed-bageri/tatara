@@ -65,6 +65,22 @@ describe("tatara add", () => {
 		expect(read(project.root, "pnpm-workspace.yaml")).toContain('"msgpackr-extract": true');
 	});
 
+	it("adds the registries an add-on declares and keeps the app's own", async () => {
+		const own = { name: "widgets", glob: "src/modules/*/widgets/index.ts" };
+		const project = await app((root) => {
+			const config = JSON.parse(read(root, "tatara.json"));
+			writeFileSync(join(root, "tatara.json"), JSON.stringify({ ...config, registries: [own] }));
+		});
+		await addAddons(project, ["entitlements"], quiet);
+		expect(JSON.parse(read(project.root, "tatara.json")).registries).toEqual([
+			own,
+			{ name: "entitlements", glob: "src/{modules,core}/*/entitlements/index.ts" },
+		]);
+		expect(read(project.root, "src/modules/example/entitlements/index.ts")).toContain(
+			"defineEntitlements",
+		);
+	});
+
 	it("allows the add-on's install scripts in a workspace file pnpm already edited", async () => {
 		const project = await app((root) =>
 			writeFileSync(

@@ -1,7 +1,7 @@
 import { newId } from "@tatara/db";
 import type { OverlayEffect, Scope } from "./constants.ts";
 import { SYSTEM_ORG_ID } from "./constants.ts";
-import type { AuthzStore, OverlayRow, PermissionGrant, RoleRow } from "./types.ts";
+import type { AuditRow, AuthzStore, OverlayRow, PermissionGrant, RoleRow } from "./types.ts";
 import { parseLabels } from "./types.ts";
 
 interface OverlayRecord {
@@ -77,6 +77,16 @@ export function prismaAuthzStore(
 ): AuthzStore {
 	const db = client as unknown as PrismaAuthzClient;
 	const toScope = (scope: string): Scope | null => (scope === "" ? null : (scope as Scope));
+
+	const auditRecord = (input: Omit<AuditRow, "id" | "at">) => ({
+		id: newId(),
+		orgId: input.orgId,
+		actorId: input.actorId,
+		targetUserId: input.targetUserId,
+		changeType: input.changeType,
+		before: input.before === undefined ? null : JSON.stringify(input.before),
+		after: input.after === undefined ? null : JSON.stringify(input.after),
+	});
 
 	function toOverlay(row: OverlayRecord): OverlayRow {
 		return { ...row, scope: toScope(row.scope), effect: row.effect as OverlayEffect };
@@ -222,6 +232,25 @@ export function prismaAuthzStore(
 			return roles.map(toRole);
 		},
 
+		async memberRoleIds(orgId, userIds) {
+			const byUser = new Map<string, string[]>();
+			if (userIds.length === 0) return byUser;
+			const rows = await db.authzMemberRole.findMany({
+				where: { orgId, userId: { in: userIds } },
+				select: { userId: true, roleId: true },
+			});
+			for (const row of rows)
+				byUser.set(row.userId, [...(byUser.get(row.userId) ?? []), row.roleId]);
+			return byUser;
+		},
+
+		async addMemberRoles(orgId, assignments, by) {
+			const data = assignments.flatMap(({ userId, roleIds }) =>
+				roleIds.map((roleId) => ({ id: newId(), orgId, userId, roleId, assignedBy: by })),
+			);
+			if (data.length > 0) await db.authzMemberRole.createMany({ data });
+		},
+
 		async assignRole(orgId, userId, roleId, by) {
 			const existing = await db.authzMemberRole.findFirst({ where: { orgId, userId, roleId } });
 			if (existing) return false;
@@ -327,17 +356,11 @@ export function prismaAuthzStore(
 		},
 
 		async writeAudit(input) {
-			await db.authzAuditLog.create({
-				data: {
-					id: newId(),
-					orgId: input.orgId,
-					actorId: input.actorId,
-					targetUserId: input.targetUserId,
-					changeType: input.changeType,
-					before: input.before === undefined ? null : JSON.stringify(input.before),
-					after: input.after === undefined ? null : JSON.stringify(input.after),
-				},
-			});
+			await db.authzAuditLog.create({ data: auditRecord(input) });
+		},
+
+		async writeAudits(inputs) {
+			if (inputs.length > 0) await db.authzAuditLog.createMany({ data: inputs.map(auditRecord) });
 		},
 
 		async listAudit(orgId, limit, before) {

@@ -1,5 +1,11 @@
 import type { Channel } from "./define.ts";
-import type { NotificationRow, NotificationStore } from "./store.ts";
+import type {
+	DeferredDelivery,
+	NotificationPreferenceStore,
+	NotificationPreferences,
+	NotificationRow,
+	NotificationStore,
+} from "./store.ts";
 
 const COLUMN = {
 	"in-app": "sentInApp",
@@ -159,6 +165,97 @@ export function prismaNotificationStore(client: unknown): NotificationStore {
 		},
 		async removePushTokens(tokens) {
 			if (tokens.length) await db.pushToken.deleteMany({ where: { token: { in: [...tokens] } } });
+		},
+	};
+}
+
+interface PreferenceRecord {
+	channels: unknown;
+	quietStart: string | null;
+	quietEnd: string | null;
+	timezone: string;
+	digest: string;
+	digestHour: number;
+}
+
+/** The two delegates the preference store uses (models in prisma/models/notifications.prisma). */
+export interface PrismaPreferenceClient {
+	notificationPreference: {
+		findUnique(args: unknown): Promise<PreferenceRecord | null>;
+		upsert(args: unknown): Promise<unknown>;
+	};
+	deferredNotification: {
+		create(args: unknown): Promise<unknown>;
+		findMany(args: unknown): Promise<DeferredDelivery[]>;
+		deleteMany(args: unknown): Promise<unknown>;
+	};
+}
+
+/** The NotificationPreferenceStore for Prisma (models NotificationPreference and DeferredNotification). */
+export function prismaNotificationPreferenceStore(client: unknown): NotificationPreferenceStore {
+	const db = client as PrismaPreferenceClient;
+	return {
+		async get(orgId, userId) {
+			const row = await db.notificationPreference.findUnique({
+				where: { orgId_userId: { orgId, userId } },
+			});
+			if (!row) return null;
+			return {
+				channels: (row.channels ?? {}) as NotificationPreferences["channels"],
+				quietHours:
+					row.quietStart && row.quietEnd ? { start: row.quietStart, end: row.quietEnd } : null,
+				timezone: row.timezone,
+				digest: row.digest as NotificationPreferences["digest"],
+				digestHour: row.digestHour,
+			};
+		},
+		async set(orgId, userId, preferences) {
+			const values = {
+				channels: preferences.channels,
+				quietStart: preferences.quietHours?.start ?? null,
+				quietEnd: preferences.quietHours?.end ?? null,
+				timezone: preferences.timezone,
+				digest: preferences.digest,
+				digestHour: preferences.digestHour,
+			};
+			await db.notificationPreference.upsert({
+				where: { orgId_userId: { orgId, userId } },
+				create: { orgId, userId, ...values },
+				update: values,
+			});
+		},
+		async defer(item) {
+			try {
+				const { data, ...rest } = item;
+				// a nullable Json column takes no null literal: leave it out
+				await db.deferredNotification.create({
+					data: { ...rest, ...(data == null ? {} : { data }) },
+				});
+			} catch (error) {
+				// a retried delivery deferred it first
+				if (!KNOWN.includes((error as { code?: string }).code ?? "")) throw error;
+			}
+		},
+		async due(now, limit) {
+			const rows = await db.deferredNotification.findMany({
+				where: { releaseAt: { lte: now } },
+				orderBy: [{ releaseAt: "asc" }, { id: "asc" }],
+				take: limit,
+			});
+			return rows.map((r) => ({
+				id: r.id,
+				orgId: r.orgId,
+				userId: r.userId,
+				notification: r.notification,
+				channel: r.channel,
+				data: r.data ?? null,
+				key: r.key,
+				digest: r.digest,
+				releaseAt: r.releaseAt,
+			}));
+		},
+		async remove(ids) {
+			if (ids.length) await db.deferredNotification.deleteMany({ where: { id: { in: [...ids] } } });
 		},
 	};
 }

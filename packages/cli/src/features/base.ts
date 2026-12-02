@@ -86,12 +86,30 @@ export const base: Feature = {
 			comment:
 				"Proxies in front of the app that append to X-Forwarded-For (a load balancer, Cloud Run: 1)",
 		},
+		{
+			key: "TRUSTED_PROXY_HEADER",
+			schema: "z.string().trim().toLowerCase().optional()",
+			example: "",
+			comment:
+				"Header your proxy sets to the client address (cf-connecting-ip, x-real-ip); only with ORIGIN_SECRET or a private network",
+		},
+		{
+			key: "ORIGIN_SECRET",
+			schema: "z.string().min(32).optional()",
+			example: "",
+			comment:
+				"When set, requests without this X-Origin-Secret header (added by the CDN, e.g. a Cloudflare transform rule) get 403",
+		},
 	],
 	entrypoints: [
 		{ name: "api", file: "server.ts", description: "HTTP API" },
 		{ name: "cli", file: "index.ts", description: "App commands" },
 	],
 };
+
+// cache mounts keep pnpm (fetched by corepack) and the package store out of the layers
+const COREPACK_CACHE = "--mount=type=cache,id=corepack,target=/root/.cache/node/corepack";
+const PNPM_CACHE = `${COREPACK_CACHE} --mount=type=cache,id=pnpm-store,target=/root/.local/share/pnpm/store --mount=type=cache,id=pnpm-cache,target=/root/.cache/pnpm`;
 
 export const pnpm: Feature = {
 	id: "pm-pnpm",
@@ -104,20 +122,18 @@ export const pnpm: Feature = {
 			slot: "docker-build",
 			content: [
 				"COPY package.json pnpm-lock.yaml pnpm-workspace.yaml ./",
-				"RUN --mount=type=cache,id=pnpm-store,target=/root/.local/share/pnpm/store --mount=type=cache,id=pnpm-cache,target=/root/.cache/pnpm pnpm install --frozen-lockfile",
+				`RUN ${PNPM_CACHE} pnpm install --frozen-lockfile`,
 				"COPY . .",
-				"RUN pnpm run build",
+				`RUN ${COREPACK_CACHE} pnpm run build`,
 			].join("\n"),
 		},
 		{
 			file: "Dockerfile",
-			slot: "docker-runtime",
+			slot: "docker-deps",
 			order: 0,
 			content: [
 				"COPY package.json pnpm-lock.yaml pnpm-workspace.yaml ./",
-				"# cache mounts keep the package store out of the image",
-				"RUN --mount=type=cache,id=pnpm-store,target=/root/.local/share/pnpm/store --mount=type=cache,id=pnpm-cache,target=/root/.cache/pnpm pnpm install --frozen-lockfile --prod",
-				"COPY --from=build /app/dist ./dist",
+				`RUN ${PNPM_CACHE} pnpm install --frozen-lockfile --prod --prefer-offline`,
 			].join("\n"),
 		},
 		{
@@ -152,12 +168,11 @@ export const npm: Feature = {
 		},
 		{
 			file: "Dockerfile",
-			slot: "docker-runtime",
+			slot: "docker-deps",
 			order: 0,
 			content: [
 				"COPY package.json package-lock.json ./",
-				"RUN --mount=type=cache,target=/root/.npm npm ci --omit=dev",
-				"COPY --from=build /app/dist ./dist",
+				"RUN --mount=type=cache,target=/root/.npm npm ci --omit=dev --prefer-offline",
 			].join("\n"),
 		},
 		{
@@ -192,12 +207,11 @@ export const bun: Feature = {
 		},
 		{
 			file: "Dockerfile",
-			slot: "docker-runtime",
+			slot: "docker-deps",
 			order: 0,
 			content: [
 				"COPY package.json bun.lock ./",
 				"RUN --mount=type=cache,target=/root/.bun/install/cache bun install --frozen-lockfile --production",
-				"COPY --from=build /app/dist ./dist",
 			].join("\n"),
 		},
 		{

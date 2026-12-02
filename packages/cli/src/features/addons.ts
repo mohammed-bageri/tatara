@@ -1,3 +1,4 @@
+import { versionOf } from "../paths.ts";
 import type { Feature } from "./types.ts";
 
 const AUTHZ_AGENTS = `## Permissions (authz)
@@ -336,6 +337,21 @@ export const temporal: Feature = {
 	},
 	slots: [
 		{
+			file: "Dockerfile",
+			slot: "docker-image",
+			content:
+				"# Temporal's native core bridge needs glibc, which Alpine (musl) lacks\nARG NODE_IMAGE=node:24-slim",
+		},
+		{
+			file: "Dockerfile",
+			slot: "docker-deps",
+			order: 10,
+			content: [
+				"# the core bridge ships a native build for every platform (~150 MB); keep this one's",
+				`RUN keep="$(node -p 'process.arch === "arm64" ? "aarch64" : "x86_64"')-unknown-linux-gnu" && find node_modules -type d -path "*/@temporalio/core-bridge/releases/*" -prune ! -name "$keep" -exec rm -rf {} +`,
+			].join("\n"),
+		},
+		{
 			file: "tsdown.config.ts",
 			slot: "entries",
 			content:
@@ -452,6 +468,8 @@ export const cache: Feature = {
   with \`cache.delPrefix(orgKey(orgId))\`.
 - Rate-limit a route with \`middleware: [limitRequests({ name, windowMs, max })]\` from
   \`#core/http/rate-limit\` (per caller IP, or per \`key\`); past the limit it answers 429 RATE_LIMITED.
+- Make a write safe to retry with \`middleware: [idempotent()]\` from \`#core/http/idempotency\`: a repeated
+  \`Idempotency-Key\` gets the first response again; 409 while the first runs, 422 for another body.
 - \`CACHE_DRIVER\` picks the store (Redis by default; tests use memory). Values must be JSON.
 `,
 		},
@@ -513,7 +531,7 @@ export const admin: Feature = {
 			slot: "routes",
 			order: 2,
 			content:
-				'if (name === "admin") app.on(["GET", "POST"], `${API_PREFIX}/auth/*`, (c) =>\n\tstaffAuth.handler(withClientIp(c.req.raw, clientIp(c, { trustedHops: env.TRUSTED_PROXY_HOPS }))),\n);',
+				'if (name === "admin") app.on(["GET", "POST"], `${API_PREFIX}/auth/*`, (c) =>\n\tstaffAuth.handler(withClientIp(c.req.raw, clientIp(c))),\n);',
 		},
 		{
 			// every other admin /api route needs a staff principal
@@ -699,13 +717,14 @@ export const notifications: Feature = {
 			file: "src/modules/notifications/services/notifier.ts",
 			slot: "senders",
 			when: ["email"],
-			content: "email: { send: (message) => sendEmail(message) },",
+			// through the email queue: suppressions, the send log, the notification's key, an unsubscribe link
+			content: "email: { send: sendNotificationEmail },",
 		},
 		{
 			file: "src/modules/notifications/services/notifier.ts",
 			slot: "imports",
 			when: ["email"],
-			content: 'import { sendEmail } from "#core/email/send";',
+			content: 'import { sendNotificationEmail } from "#core/email/send";',
 		},
 		{
 			// an inbox belongs to the org the request acts in
@@ -737,11 +756,16 @@ export const notifications: Feature = {
   Channels are at most once (a crash mid-send loses that send); list one in the notifier's
   \`delivery\` as \`"at-least-once"\` to resend it after a crash, with a stable idempotency key per send.
   Pass \`executor\` (with the Postgres jobs driver) to send only if your transaction commits.
-- The rules are the app's: \`allow({ userId, notification, channel, data })\` in the notifier decides
-  who gets which channel (store preferences in your own table); the inbox routes and tables are
-  yours to change too.
-- The inbox: \`GET /api/notifications\` (cursor), \`/unread-count\`, \`POST /read\`, and
-  \`POST|DELETE /push-tokens\` for devices. \`SMS_DRIVER=twilio\` and \`PUSH_DRIVER=fcm\` send for real.
+- Categories: \`defineNotificationCategory({ name, description, channels, urgency?, required?, digest? })\`,
+  named by a notification's \`category\` (and \`urgency\`, or a function of its data). Users switch each
+  category's channels, set quiet hours (with a timezone) and an hourly or daily digest
+  (\`services/preferences.ts\`, tables \`notification_preferences\` and \`deferred_notifications\`).
+  In-app and \`urgent\` go at once; non-urgent email goes into the digest, other channels wait for
+  quiet hours to end; \`schedules/release.ts\` sends what's due. \`allow({ userId, notification,
+  channel, data })\` in the notifier is asked first, for your own rules.
+- Routes (\`notificationRoutes\` from \`@tatara/notifications/routes\`): \`GET /api/notifications\` (cursor),
+  \`/unread-count\`, \`POST /read\`, \`POST|DELETE /push-tokens\` for devices, and \`GET|PATCH /preferences\`.
+  \`SMS_DRIVER=twilio\` and \`PUSH_DRIVER=fcm\` send for real.
 - In tests, jobs run inline: \`await (jobs.driver as InlineDriver).drain()\` after \`notify\`.
 `,
 		},
@@ -983,13 +1007,19 @@ export const storage: Feature = {
 	id: "storage",
 	kind: "addon",
 	label: "File storage",
-	dependencies: ["@tatara/storage", "@aws-sdk/client-s3", "@aws-sdk/s3-request-presigner"],
+	dependencies: [
+		"@tatara/storage",
+		"@aws-sdk/client-s3",
+		"@aws-sdk/s3-request-presigner",
+		"@aws-sdk/s3-presigned-post",
+	],
 	env: [
 		{
 			key: "STORAGE_DRIVER",
-			schema: 'localDefault(z.enum(["local", "s3"]), "local")',
+			schema: 'localDefault(z.enum(["local", "s3", "gcs"]), "local")',
 			example: "s3",
 			test: "local",
+			comment: "local (files under STORAGE_LOCAL_DIR), s3 (any S3-compatible store) or gcs",
 		},
 		{ key: "STORAGE_LOCAL_DIR", schema: 'z.string().default(".storage")', example: ".storage" },
 		{
@@ -999,10 +1029,30 @@ export const storage: Feature = {
 			comment: "Empty for AWS S3",
 		},
 		{ key: "S3_REGION", schema: 'z.string().default("us-east-1")', example: "us-east-1" },
-		{ key: "S3_BUCKET", schema: 'z.string().default("__APP_NAME__")', example: "__APP_NAME__" },
+		{
+			key: "S3_BUCKET",
+			schema: "z.string().optional()",
+			example: "__APP_NAME__",
+			requiredWhen: { key: "STORAGE_DRIVER", values: ["s3"] },
+		},
 		{ key: "S3_ACCESS_KEY_ID", schema: "z.string().optional()", example: "tatara" },
 		{ key: "S3_SECRET_ACCESS_KEY", schema: "z.string().optional()", example: "tatara-secret" },
 		{ key: "S3_FORCE_PATH_STYLE", schema: "z.stringbool().default(true)", example: "true" },
+		{
+			key: "GCS_BUCKET",
+			schema: "z.string().optional()",
+			example: "",
+			comment: "STORAGE_DRIVER=gcs (needs @google-cloud/storage installed)",
+			requiredWhen: { key: "STORAGE_DRIVER", values: ["gcs"] },
+		},
+		{ key: "GCS_PROJECT_ID", schema: "z.string().optional()", example: "" },
+		{
+			key: "GCS_KEY_FILE",
+			schema: "z.string().optional()",
+			example: "",
+			comment: "A service-account JSON file, or its contents in GCS_CREDENTIALS; neither uses ADC",
+		},
+		{ key: "GCS_CREDENTIALS", schema: "z.string().optional()", example: "" },
 		{ key: "STORAGE_PORT", schema: "", example: "9000", composeOnly: true },
 		{ key: "STORAGE_CONSOLE_PORT", schema: "", example: "9001", composeOnly: true },
 	],
@@ -1039,13 +1089,39 @@ export const storage: Feature = {
 			slot: "sections",
 			content: `## Storage
 
-- Use \`storage\` from \`#core/storage/index\` (\`put\`, \`get\`, \`delete\`, \`url\`). \`STORAGE_DRIVER=s3\` works with
-  any S3-compatible store (RustFS locally, AWS S3, R2); \`local\` writes to \`STORAGE_LOCAL_DIR\` (tests).
+- Use \`storage\` from \`#core/storage/index\` (\`put\`, \`get\`, \`delete\`, \`url\`, \`objects(prefix)\`,
+  \`getStream\`/\`putStream\`). \`STORAGE_DRIVER=s3\` works with any S3-compatible store (RustFS in
+  \`compose.yaml\`, AWS S3, R2) and needs \`S3_BUCKET\`; \`gcs\` needs \`GCS_BUCKET\` and
+  installing \`@google-cloud/storage@${versionOf("@google-cloud/storage")}\` (not a dependency until you use it); \`local\` writes to
+  \`STORAGE_LOCAL_DIR\` (tests). Locally, GCS can run as \`fsouza/fake-gcs-server\`.
+- Client uploads: declare an \`UploadPolicy\` (allowed types, \`maxBytes\`, \`maxImageDimensions\`) per
+  upload context, hand out \`createUploadForm(storage, key, policy, { contentType })\` (size and type
+  signed in; s3 and gcs only), then call \`finalizeUpload(storage, key, policy, { declaredType })\` before
+  trusting the file: it checks the real type from the bytes, image size and SVG safety, and deletes
+  what fails. Large files: \`storage.createMultipartUpload\` (S3 multipart, GCS resumable).
 - \`tatara run storage:check\` creates the bucket and does a round-trip.
 `,
 		},
 	],
 };
+
+const EMAIL_DB_AGENTS = `## Email
+
+- \`sendEmail({ to, subject, text, html? }, { orgId?, idempotencyKey?, language?, unsubscribeLink?, executor? })\`
+  from \`#core/email/send\` queues the email (\`email_jobs\`) and sends it at once; failures retry with
+  backoff, every send and final failure goes in \`email_send_log\`. The same \`idempotencyKey\` sends once.
+  A message with several recipients, cc, bcc, attachments or Mailgun variables skips the queue.
+- Templates: \`emails/<name>.ts\` in a module (\`defineEmail({ name, schema, render(data, language) })\` from
+  \`@tatara/email\`), sent with \`sendTemplate(name, to, data, language, options?)\`, rendered when sent.
+- Suppressions (\`email_suppressions\`, per org, by address hash): a bounce or complaint stops every email
+  to the address; an unsubscribe stops only mail sent with \`unsubscribeLink: true\` (notifications are),
+  so sign-in codes and receipts still arrive. A bounce or complaint replaces an earlier unsubscribe.
+- \`unsubscribeLink\` adds a signed link to \`/api/email/unsubscribe/<token>\` (GET asks, POST unsubscribes;
+  List-Unsubscribe one-click) signed with \`EMAIL_UNSUBSCRIBE_SECRET\`. Mailgun events go to
+  \`POST /api/email/webhooks/mailgun\` once \`MAILGUN_WEBHOOK_SIGNING_KEY\` is set.
+- The queue is worked after each send and by the \`email.process\` schedule (with jobs) or a timer in the
+  api process (without). Locally mail goes to Mailpit (UI on \`MAILPIT_UI_PORT\`); tests use the console driver.
+`;
 
 export const email: Feature = {
 	id: "email",
@@ -1086,6 +1162,28 @@ export const email: Feature = {
 		{ key: "MAILPIT_SMTP_PORT", schema: "", example: "1025", composeOnly: true },
 		{ key: "MAILPIT_UI_PORT", schema: "", example: "8025", composeOnly: true },
 	],
+	variants: [
+		{
+			when: ["db"],
+			env: [
+				{
+					key: "EMAIL_UNSUBSCRIBE_SECRET",
+					schema:
+						'localDefault(z.string().min(32), "local-email-unsubscribe-secret-not-for-production")',
+					example: "replace-with-a-long-random-secret-at-least-32-chars",
+					secret: true,
+					comment: "Signs unsubscribe links; changing it breaks the links already sent",
+				},
+				{
+					key: "MAILGUN_WEBHOOK_SIGNING_KEY",
+					schema: "z.string().optional()",
+					example: "",
+					comment:
+						"Mailgun's webhook signing key; unset, POST /api/email/webhooks/mailgun answers 404",
+				},
+			],
+		},
+	],
 	compose: {
 		mailpit: {
 			image: "axllent/mailpit:v1.31",
@@ -1100,8 +1198,16 @@ export const email: Feature = {
 	},
 	slots: [
 		{
+			// the unsubscribe token is the credential for that link
+			file: "src/core/http/redact.ts",
+			slot: "secret-paths",
+			when: ["db"],
+			content: '"/api/email/unsubscribe/:token",',
+		},
+		{
 			file: "AGENTS.md",
 			slot: "sections",
+			unless: ["db"],
 			content: `## Email
 
 - \`sendEmail({ to, subject, text, html? })\` from \`#core/email/send\`. Locally it goes to Mailpit
@@ -1109,6 +1215,33 @@ export const email: Feature = {
 - Templates: \`emails/<name>.ts\` in a module (\`defineEmail({ name, schema, render(data, language) })\` from
   \`@tatara/email\`), sent with \`sendTemplate(name, to, data, language)\`.
 `,
+		},
+		{
+			file: "AGENTS.md",
+			slot: "sections",
+			when: ["db"],
+			content: EMAIL_DB_AGENTS,
+		},
+		{
+			// without jobs there is no cron app: the api process works the queue
+			file: "src/apps/api/server.ts",
+			slot: "imports",
+			when: ["db"],
+			unless: ["jobs"],
+			content:
+				'import { onShutdown } from "@tatara/core";\nimport { runEmailQueue } from "@tatara/email";\nimport { emailQueue } from "#core/email/queue";',
+		},
+		{
+			file: "src/apps/api/server.ts",
+			slot: "start",
+			when: ["db"],
+			unless: ["jobs"],
+			content: [
+				"",
+				"// retries and scheduled emails; every replica may run it, claims keep them apart",
+				"const emailRunner = runEmailQueue(emailQueue, { logger });",
+				'onShutdown("email-queue", () => emailRunner.stop(), { phase: "drain" });',
+			].join("\n"),
 		},
 	],
 };
@@ -1207,4 +1340,216 @@ export const ai: Feature = {
 `,
 		},
 	],
+};
+
+const ENTITLEMENTS_AGENTS = `## Entitlements
+
+- What an org may use: **features** (on/off) and **limits** (numeric, \`null\` = unlimited). Each module
+  declares its own in \`entitlements/index.ts\` (\`defineEntitlements\` from \`@tatara/entitlements\`);
+  \`tatara sync\` lists them in \`src/generated/entitlements.ts\` (tatara.json \`registries\`).
+- An org gets its plan's grants, then its live overrides (an override wins; it may expire), then the
+  catalog's \`default\` (features off, limits 0). Billing stays in the app: pass \`planOf\` in
+  \`src/core/entitlements/index.ts\` to read the plan from subscriptions, else \`setOrgPlan\` stores it.
+- Guard routes with \`middleware: [requireFeature("key")]\` or \`[enforceLimit("key", { count })]\` from
+  \`#core/entitlements/index\` (403 \`ENTITLEMENT_FEATURE_DENIED\` / \`ENTITLEMENT_LIMIT_EXCEEDED\`). In
+  services and jobs use \`hasFeature\`, \`checkLimit\` and \`entitlements.orgsWithFeature\`.
+- Change grants only through \`entitlements.setPlanGrant | setOrgPlan | setOverride\` (or the
+  \`entitlements:plan\` / \`entitlements:override\` commands): they invalidate the cache.
+- \`GET /api/entitlements/me\` tells the client what its org has.
+`;
+
+export const entitlements: Feature = {
+	id: "entitlements",
+	kind: "addon",
+	label: "Entitlements (plans, features, limits)",
+	dependencies: ["@tatara/entitlements"],
+	registries: [{ name: "entitlements", glob: "src/{modules,core}/*/entitlements/index.ts" }],
+	slots: [
+		{
+			// without organizations the app has one tenant
+			file: "src/core/entitlements/index.ts",
+			slot: "options",
+			unless: ["auth-orgs"],
+			content: 'singleTenant: "default",',
+		},
+		{
+			// invalidation reaches every process
+			file: "src/core/entitlements/index.ts",
+			slot: "options",
+			when: ["cache"],
+			content: "sharedCache: cache,",
+		},
+		{
+			file: "src/core/entitlements/index.ts",
+			slot: "imports",
+			when: ["cache"],
+			content: 'import { cache } from "#core/cache/index";',
+		},
+		{
+			file: "src/modules/entitlements/routes/entitlements.routes.ts",
+			slot: "route-options",
+			when: ["auth-orgs"],
+			content: "use: [requireOrg()],",
+		},
+		{
+			file: "src/modules/entitlements/routes/entitlements.routes.ts",
+			slot: "imports",
+			when: ["auth-orgs"],
+			content: 'import { requireOrg } from "#modules/users/services/auth";',
+		},
+		{
+			file: "src/modules/example/routes/premium-greeting.routes.ts",
+			slot: "middleware",
+			when: ["auth-orgs"],
+			content: "requireOrg(),",
+		},
+		{
+			file: "src/modules/example/routes/premium-greeting.routes.ts",
+			slot: "imports",
+			when: ["auth-orgs"],
+			content: 'import { requireOrg } from "#modules/users/services/auth";',
+		},
+		{ file: "AGENTS.md", slot: "sections", content: ENTITLEMENTS_AGENTS },
+	],
+};
+
+const API_KEYS_AGENTS = `## API keys
+
+- \`/api/api-keys\` lists (\`api_key:read\`), creates and revokes (\`api_key:manage\`, held by admin) the org's
+  keys. The key (\`tk_<id>_<secret>\`) is in the create response only; the table keeps its hash.
+- A key is sent as \`x-api-key: <key>\` or \`Authorization: Bearer <key>\` and acts as a \`kind: "service"\`
+  principal in its org, with exactly its \`scopes\` (permission keys, e.g. \`project:read\` or
+  \`doc:read:team\`). Its creator must hold each scope; access itself (\`role\`, \`member\`, \`audit_log\`,
+  \`api_key:manage\`) can't be given to a key.
+`;
+
+/** Org-bound API keys with scopes mapped to authz permissions. */
+export const apiKeys: Feature = {
+	id: "api-keys",
+	kind: "addon",
+	label: "API keys",
+	dependencies: ["@tatara/auth"],
+	slots: [
+		{
+			file: "src/modules/users/services/auth.ts",
+			slot: "imports",
+			content: 'import { apiKeys } from "#modules/api-keys/services/api-keys";',
+		},
+		{
+			// before other bearer credentials: a key is recognised by its prefix, without a lookup elsewhere
+			file: "src/modules/users/services/auth.ts",
+			slot: "resolvers",
+			order: 10,
+			content: "() => apiKeys.resolver,",
+		},
+		{
+			file: "src/modules/api-keys/routes/api-keys.routes.ts",
+			slot: "route-options",
+			when: ["auth-orgs"],
+			content: "use: [requireOrg()],",
+		},
+		{
+			file: "src/modules/api-keys/routes/api-keys.routes.ts",
+			slot: "imports",
+			when: ["auth-orgs"],
+			content: 'import { requireOrg } from "#modules/users/services/auth";',
+		},
+		{
+			file: "src/apps/http.ts",
+			slot: "allow-headers",
+			content: '"X-Api-Key",',
+		},
+		{ file: "AGENTS.md", slot: "sections", content: API_KEYS_AGENTS },
+	],
+};
+
+const AUDIT_AGENTS = `## Audit log
+
+- Who did what in an org, append-only. Each module declares its actions in \`audit/index.ts\`
+  (\`defineAuditActions\` from \`@tatara/audit\`, names \`<module>.<past tense>\`); \`tatara sync\` lists them
+  in \`src/generated/auditActions.ts\` (tatara.json \`registries\`), and an action outside them throws.
+- Record inside the change's transaction so both commit or neither:
+  \`await audit(tx, { orgId, actor: principal, action: "projects.deleted", target: { kind: "project", id } })\`
+  from \`#core/audit/index\`. \`actor\` is the request's principal, \`{ kind, id }\`, or null for the system.
+  Never put secrets or whole records in \`meta\`. Pass \`dedupeKey\` (e.g. the event id) from retried code.
+- Read with \`auditLog.list(orgId, { actorId, actions: ["projects.*"], targetKind, targetId, from, to, cursor })\`.
+- \`audit:purge\` removes entries older than the retention period (\`retentionDays\`, 365); schedule it.
+`;
+
+const AUDIT_AUTHZ_AGENTS = `- \`GET /api/audit\` (and \`/api/audit/actions\`) needs \`audit_log:read\`, which only built-in roles
+  (admin) grant. authz copies every role, member and overlay change into the log as \`authz.*\`.
+`;
+
+export const audit: Feature = {
+	id: "audit",
+	kind: "addon",
+	label: "Audit log",
+	dependencies: ["@tatara/audit"],
+	registries: [{ name: "auditActions", glob: "src/{modules,core}/*/audit/index.ts" }],
+	slots: [
+		{
+			// without organizations the app has one tenant
+			file: "src/core/audit/index.ts",
+			slot: "options",
+			unless: ["auth-orgs"],
+			content: 'singleTenant: "default",',
+		},
+		{
+			file: "src/modules/audit/routes/audit.routes.ts",
+			slot: "route-options",
+			when: ["auth-orgs"],
+			content: "use: [requireOrg()],",
+		},
+		{
+			file: "src/modules/audit/routes/audit.routes.ts",
+			slot: "imports",
+			when: ["auth-orgs"],
+			content: 'import { requireOrg } from "#modules/users/services/auth";',
+		},
+		{
+			// authz keeps its own log too; this copies each change into the app's
+			file: "src/modules/authz/services/authz.ts",
+			slot: "options",
+			when: ["authz"],
+			content: "onAudit: (change) => audit(fromAuthzChange(change)),",
+		},
+		{
+			file: "src/modules/authz/services/authz.ts",
+			slot: "imports",
+			when: ["authz"],
+			content:
+				'import { fromAuthzChange } from "@tatara/audit";\nimport { audit } from "#core/audit/index";',
+		},
+		{ file: "AGENTS.md", slot: "sections", content: AUDIT_AGENTS },
+		{ file: "AGENTS.md", slot: "sections", when: ["authz"], content: AUDIT_AUTHZ_AGENTS },
+	],
+};
+
+const DELETE_GUARDS_AGENTS = `## Delete guards
+
+- A module that keeps history another module's delete would cascade away vetoes it, without that
+  module importing it: \`tatara make delete-guard <resource> --module <module>\` writes
+  \`delete-guards/<resource>.ts\` exporting \`guard\` (\`defineDeleteGuard\` from \`#core/delete-guards/index\`);
+  \`tatara sync\` lists every guard in \`src/generated/deleteGuards.ts\` (tatara.json \`registries\`).
+- A guard returns null to allow, or a stable code \`<module>.<reason>\` (or \`{ code, message }\`, or a list).
+- The deleting service calls \`await assertDeletable("<resource>", ids, { executor: tx, orgId })\` inside
+  its delete transaction, before deleting: a 409 \`DELETE_BLOCKED\` lists every refusal. Resources from
+  \`tatara make resource\` already do. In tests, \`setDeleteGuardsForTesting([...])\` replaces the list.
+`;
+
+export const deleteGuards: Feature = {
+	id: "delete-guards",
+	kind: "addon",
+	label: "Delete guards (modules veto deletes)",
+	dependencies: ["@tatara/delete-guards"],
+	registries: [
+		{
+			name: "deleteGuards",
+			glob: "src/{modules,core}/*/delete-guards/*.ts",
+			export: "guard",
+			type: { import: "#core/delete-guards/index", name: "AppDeleteGuard" },
+			unique: "name",
+		},
+	],
+	slots: [{ file: "AGENTS.md", slot: "sections", content: DELETE_GUARDS_AGENTS }],
 };

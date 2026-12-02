@@ -7,7 +7,7 @@ import { FEATURES } from "../features/index.ts";
 import type { Addon, AppOptions } from "../features/types.ts";
 import { cliVersion } from "../paths.ts";
 import { loadProject, type Project, type ProjectConfig } from "../project/config.ts";
-import { hashTrackedFiles } from "../project/hashes.ts";
+import { hashFiles } from "../project/hashes.ts";
 import { type Baseline, createBaseline } from "../upgrade/baseline.ts";
 import { sync } from "./sync.ts";
 import { biomeFormat, pmInstall } from "./upgrade.ts";
@@ -29,7 +29,7 @@ export interface AddOptions {
 	formatFile?: (file: string, project: Project) => Promise<void>;
 }
 
-const optionsOf = (config: ProjectConfig): AppOptions => ({
+export const optionsOf = (config: ProjectConfig): AppOptions => ({
 	name: config.name,
 	orm: config.orm,
 	database: config.database,
@@ -200,11 +200,16 @@ export async function addAddons(
 
 	const configPath = abs("tatara.json");
 	const config = JSON.parse(await readFile(configPath, "utf8")) as ProjectConfig;
-	const hashes = await hashTrackedFiles(project.root);
+	const hashes = await hashFiles(project.root, report.written);
 	const files = { ...(config.generated?.files ?? {}) };
 	for (const path of report.written) if (hashes[path]) files[path] = hashes[path];
+	// registries the add-ons declare; one the app already has (by name) stays as the app set it
+	const have = new Set((config.registries ?? []).map((r) => r.name));
+	const wanted = (JSON.parse(now.get("tatara.json") ?? "{}") as ProjectConfig).registries ?? [];
+	const registries = [...(config.registries ?? []), ...wanted.filter((r) => !have.has(r.name))];
 	const next: ProjectConfig = {
 		...config,
+		...(registries.length > 0 ? { registries } : {}),
 		addons: after.addons,
 		generated: { cli: config.generated?.cli ?? config.version, files },
 	};

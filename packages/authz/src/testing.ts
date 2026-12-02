@@ -99,6 +99,20 @@ export function memoryAuthzStore(): AuthzStore {
 		async memberRoles(orgId, userId) {
 			return assigned(orgId, userId).map((r) => toRow(r, orgId));
 		},
+		async memberRoleIds(orgId, userIds) {
+			const wanted = new Set(userIds);
+			const byUser = new Map<string, string[]>();
+			for (const m of members)
+				if (m.orgId === orgId && wanted.has(m.userId))
+					byUser.set(m.userId, [...(byUser.get(m.userId) ?? []), m.roleId]);
+			return byUser;
+		},
+		async addMemberRoles(orgId, assignments) {
+			for (const { userId, roleIds } of assignments)
+				for (const roleId of roleIds)
+					if (!members.some((m) => m.orgId === orgId && m.userId === userId && m.roleId === roleId))
+						members.push({ orgId, userId, roleId });
+		},
 		async assignRole(orgId, userId, roleId) {
 			if (members.some((m) => m.orgId === orgId && m.userId === userId && m.roleId === roleId))
 				return false;
@@ -188,6 +202,10 @@ export function memoryAuthzStore(): AuthzStore {
 		},
 		async writeAudit(input) {
 			audit.push({ ...input, id: id(), at: new Date() });
+		},
+		async writeAudits(inputs) {
+			const at = new Date();
+			for (const input of inputs) audit.push({ ...input, id: id(), at });
 		},
 		async listAudit(orgId, limit, before) {
 			const newestFirst = (a: AuditRow, b: AuditRow) =>

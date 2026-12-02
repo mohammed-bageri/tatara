@@ -4,6 +4,11 @@
  */
 export interface CacheStore {
 	get(key: string): Promise<string | null>;
+	/**
+	 * the values of `keys` in order, null where absent, in one round trip. Optional: without it
+	 * `createCache` reads the keys one by one, concurrently.
+	 */
+	getMany?(keys: string[]): Promise<(string | null)[]>;
 	set(key: string, value: string, ttlMs?: number): Promise<void>;
 	/** sets only when the key is absent (or expired); true when this call set it */
 	add(key: string, value: string, ttlMs?: number): Promise<boolean>;
@@ -18,4 +23,6 @@ export interface CacheStore {
 	delPrefix(prefix: string): Promise<number>;
 	/** adds `by` (a missing key counts as 0); `ttlMs` applies only when the key has no expiry yet */
 	increment(key: string, by: number, ttlMs?: number): Promise<number>;
+	/** milliseconds until the key expires; null when it is missing or never expires */
+	ttl(key: string): Promise<number | null>;
 }

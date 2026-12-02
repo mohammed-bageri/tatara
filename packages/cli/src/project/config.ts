@@ -51,6 +51,22 @@ export interface RegistryKind {
 	unique?: string;
 }
 
+/** The tatara.json schema as published with `@tatara/cli@<version>` (packages/cli/schema.json). */
+export function schemaUrl(version: string): string {
+	return `https://unpkg.com/@tatara/cli@${version}/schema.json`;
+}
+
+/** True for every URL tatara has written as `$schema`, so upgrade may replace it. */
+export function isTataraSchemaUrl(url: string | undefined): boolean {
+	if (url === undefined) return false;
+	return (
+		/^https:\/\/unpkg\.com\/@tatara\/cli(?:@[^/]+)?\/schema\.json$/.test(url) ||
+		/^https:\/\/(?:raw\.githubusercontent\.com|github\.com)\/mohammed-bageri\/tatara(?:-cli)?\/.*\.json$/.test(
+			url,
+		)
+	);
+}
+
 export class NotATataraProject extends Error {
 	constructor(from: string) {
 		super(`No tatara.json found in ${from} or its parents. Run this inside a tatara app.`);

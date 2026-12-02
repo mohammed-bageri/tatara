@@ -15,8 +15,13 @@ Part of [tatara](https://github.com/mohammed-bageri/tatara). `tatara new --addon
   each to the worker (`events.dispatch` job, or dispatches in-process without jobs), and marks
   the ones that made it before committing. A crash leaves them unpublished, so an event can be
   published twice but is never lost.
+- **Exactly-once publish on the Postgres jobs driver.** With `jobsExecutor` (the generated app
+  passes `inTransaction`) and `JOBS_DRIVER=postgres`, `emit` writes the `events.dispatch` job in
+  the caller's transaction and stores the event as published, so the relay has nothing to do for
+  it; the relay writes jobs for any other unpublished event in its own transaction. Other drivers
+  ignore `jobsExecutor`.
 - **One delivery per (event, subscriber).** A failing subscriber is retried alone with backoff
-  (`min(2^n × 15s, 1h)`) and is `dead` after 8 attempts. The others are not re-run.
+  (`min(2^n × 15s, 1h)`, less up to 20% jitter) and is `dead` after 8 attempts. The others are not re-run.
 - **Subscribers must be idempotent per `event.id`.** A redelivery, or a handler that outlives
   its 5-minute claim, can run it again.
 - **No ordering.** Failed publishes and deliveries retry while newer events go ahead.

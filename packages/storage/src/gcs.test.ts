@@ -100,11 +100,25 @@ describe("gcsStorage", () => {
 			{ key: "p/a", lastModified: new Date("2026-01-01T00:00:00Z"), size: 12 },
 			{ key: "p/b" },
 		]);
-		expect(getFiles).toHaveBeenCalledWith({ prefix: "p/" });
+		expect(getFiles).toHaveBeenCalledWith({ prefix: "p/", maxResults: 1000, autoPaginate: false });
 		await store.put("x", "1");
 		await store.put("y", "2");
 		expect(create).toHaveBeenCalledTimes(1);
 		expect(store.bucket).toBe("b");
+	});
+
+	it("retries ensuring the bucket on the next put after a failure", async () => {
+		const exists = vi
+			.fn()
+			.mockRejectedValueOnce(new Error("socket hang up"))
+			.mockResolvedValue([true]);
+		const save = vi.fn(async () => {});
+		const { client } = fakeClient({ save }, { exists });
+		const store = gcsStorage({ client, bucket: "b", createBucket: true });
+		await expect(store.put("x", "1")).rejects.toThrow("socket hang up");
+		await store.put("x", "1");
+		expect(exists).toHaveBeenCalledTimes(2);
+		expect(save).toHaveBeenCalledTimes(1);
 	});
 });
 
@@ -119,5 +133,69 @@ describe("gcsClientOptions", () => {
 		});
 		expect(gcsClientOptions({})).toEqual({});
 		expect(() => gcsClientOptions({ credentials: "nope" })).toThrow(/not valid JSON/);
+	});
+});
+
+describe("gcsStorage uploads and paging", () => {
+	it("signs a v4 POST policy with the size range and type", async () => {
+		const form = await gcsStorage({ client: signer, bucket: "b" }).uploadForm("u/a.png", {
+			contentType: "image/png",
+			maxBytes: 1000,
+			minBytes: 10,
+		});
+		expect(form.url).toBe("https://storage.googleapis.com/b/");
+		expect(form.fields).toMatchObject({
+			key: "u/a.png",
+			"Content-Type": "image/png",
+			"x-goog-algorithm": "GOOG4-RSA-SHA256",
+		});
+		const policy = JSON.parse(Buffer.from(form.fields.policy ?? "", "base64").toString());
+		expect(policy.conditions).toEqual(
+			expect.arrayContaining([
+				["content-length-range", 10, 1000],
+				["eq", "$Content-Type", "image/png"],
+			]),
+		);
+	});
+
+	it("pages with page tokens", async () => {
+		const getFiles = vi.fn(async (q: { pageToken?: string }) =>
+			q.pageToken
+				? [[{ name: "b", metadata: {} }], null]
+				: [[{ name: "a", metadata: {} }], { pageToken: "t" }],
+		);
+		const { client } = fakeClient({}, { getFiles });
+		const store = gcsStorage({ client, bucket: "b" });
+		expect(await store.listPage("p/", { limit: 1 })).toEqual({
+			objects: [{ key: "a" }],
+			cursor: "t",
+		});
+		const keys: string[] = [];
+		for await (const o of store.objects("p/")) keys.push(o.key);
+		expect(keys).toEqual(["a", "b"]);
+	});
+
+	it("only accepts resumable session URLs on the GCS API host", async () => {
+		const store = gcsStorage({ client: signer, bucket: "b" });
+		await expect(store.partUrl("k", "http://169.254.169.254/latest", 1)).rejects.toThrow(
+			/Invalid GCS upload id/,
+		);
+		await expect(store.abortMultipartUpload("k", "not a url")).rejects.toThrow(
+			/Invalid GCS upload id/,
+		);
+		const session =
+			"https://storage.googleapis.com/upload/storage/v1/b/b/o?uploadType=resumable&upload_id=x";
+		expect(await store.partUrl("k", session, 1)).toBe(session);
+	});
+
+	it("stats objects, null when missing", async () => {
+		const getMetadata = vi.fn(async () => [{ size: "7", contentType: "text/plain" }]);
+		const { client } = fakeClient({ getMetadata });
+		expect(await gcsStorage({ client, bucket: "b" }).stat("k")).toEqual({
+			size: 7,
+			contentType: "text/plain",
+		});
+		getMetadata.mockRejectedValueOnce(Object.assign(new Error("nf"), { code: 404 }));
+		expect(await gcsStorage({ client, bucket: "b" }).stat("k")).toBeNull();
 	});
 });

@@ -90,7 +90,11 @@ describe("s3Storage", () => {
 		const sent: string[] = [];
 		vi.spyOn(c, "send").mockImplementation(async (command: { constructor: { name: string } }) => {
 			sent.push(command.constructor.name);
-			if (command.constructor.name === "HeadBucketCommand") throw new Error("missing");
+			if (command.constructor.name === "HeadBucketCommand")
+				throw Object.assign(new Error("NotFound"), {
+					name: "NotFound",
+					$metadata: { httpStatusCode: 404 },
+				});
 			return {};
 		});
 		const store = s3Storage({ client: c, bucket: "b", createBucket: true });
@@ -117,6 +121,40 @@ describe("s3Storage", () => {
 		const c = client();
 		vi.spyOn(c, "send").mockResolvedValue({} as never);
 		expect(await ensureBucket(c, "b")).toBe(false);
+	});
+
+	const s3Error = (name: string, status: number) =>
+		Object.assign(new Error(name), { name, $metadata: { httpStatusCode: status } });
+
+	it("creates only a missing bucket: 403 and outages are thrown, not 'missing'", async () => {
+		const c = client();
+		const send = vi.spyOn(c, "send");
+		send.mockRejectedValueOnce(s3Error("NotFound", 404)).mockResolvedValueOnce({} as never);
+		expect(await ensureBucket(c, "b")).toBe(true);
+		send.mockReset();
+		send.mockRejectedValueOnce(s3Error("Forbidden", 403));
+		await expect(ensureBucket(c, "b")).rejects.toThrow("Forbidden");
+		send.mockRejectedValueOnce(new Error("connect ECONNREFUSED"));
+		await expect(ensureBucket(c, "b")).rejects.toThrow("ECONNREFUSED");
+		expect(send.mock.calls.map(([cmd]) => cmd.constructor.name)).toEqual([
+			"HeadBucketCommand",
+			"HeadBucketCommand",
+		]);
+	});
+
+	it("retries ensuring the bucket on the next put after a failure", async () => {
+		const c = client();
+		const send = vi.spyOn(c, "send");
+		send.mockRejectedValueOnce(new Error("connect ECONNREFUSED"));
+		const store = s3Storage({ client: c, bucket: "b", createBucket: true });
+		await expect(store.put("x", "1")).rejects.toThrow("ECONNREFUSED");
+		send.mockResolvedValue({} as never);
+		await store.put("x", "1");
+		expect(send.mock.calls.map(([cmd]) => cmd.constructor.name)).toEqual([
+			"HeadBucketCommand",
+			"HeadBucketCommand",
+			"PutObjectCommand",
+		]);
 	});
 
 	it("treats a missing object as null and nothing else", async () => {

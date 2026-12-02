@@ -72,7 +72,30 @@ describe("the smtp driver's extras", () => {
 	});
 });
 
+/** A fetch that answers only by rejecting when its signal aborts. */
+const hangingFetch = () =>
+	vi.fn(
+		(_url: string, init?: RequestInit) =>
+			new Promise<Response>((_resolve, reject) => {
+				init?.signal?.addEventListener("abort", () => reject(init.signal?.reason));
+			}),
+	);
+
 describe("the mailgun driver", () => {
+	it("aborts a request that outlives its timeout", async () => {
+		const fetch = hangingFetch();
+		const mailer = createMailer({
+			driver: "mailgun",
+			mailgun: { apiKey: "k", domain: "d", timeout: 20 },
+			from: "f@x",
+			logger: pino({ level: "silent" }),
+			fetch: fetch as unknown as typeof globalThis.fetch,
+		});
+		await expect(mailer.send({ to: "a@x", subject: "s", text: "t" })).rejects.toMatchObject({
+			name: "TimeoutError",
+		});
+	});
+
 	it("posts the message to the domain's endpoint with the API key", async () => {
 		const fetch = vi.fn(async () => new Response("{}", { status: 200 }));
 		const mailer = createMailer({

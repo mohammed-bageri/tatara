@@ -6,6 +6,10 @@ export interface Scenario {
 	authMethods?: ("email-otp" | "phone-otp" | "password" | "keycloak" | "orgs")[];
 	addons: (
 		| "authz"
+		| "api-keys"
+		| "entitlements"
+		| "audit"
+		| "delete-guards"
 		| "jobs"
 		| "temporal"
 		| "events"
@@ -22,6 +26,11 @@ export interface Scenario {
 	pm: "pnpm" | "npm" | "bun";
 	/** after the other steps: `tatara eject <eject> --with-dependents`, then install and verify */
 	eject?: string;
+	/**
+	 * Create the app with this published @tatara/cli (npx, packages from npm), then
+	 * `tatara upgrade` it with the packed CLI and verify. Upgrade scenarios stop there.
+	 */
+	from?: string;
 	flags: string[];
 }
 
@@ -44,6 +53,7 @@ function scenario(name: string, s: Omit<Scenario, "name" | "flags">): Scenario {
 
 const ALL_ADDONS = [
 	"authz",
+	"api-keys",
 	"jobs",
 	"cache",
 	"notifications",
@@ -179,6 +189,50 @@ export const SCENARIOS: Scenario[] = [
 		addons: ["authz"],
 		pm: "bun",
 	}),
+	// entitlements: organizations, the admin app's routes and a shared cache (Redis)
+	scenario("dz-pg-entitlements", {
+		orm: "drizzle",
+		database: "postgres",
+		auth: "better-auth",
+		authMethods: ["password", "orgs"],
+		addons: ["authz", "admin", "cache", "entitlements"],
+		pm: "pnpm",
+	}),
+	// one tenant, in-process cache
+	scenario("dz-my-entitlements", {
+		orm: "drizzle",
+		database: "mysql",
+		auth: "better-auth",
+		authMethods: ["email-otp"],
+		addons: ["entitlements"],
+		pm: "pnpm",
+	}),
+	scenario("pr-pg-entitlements", {
+		orm: "prisma",
+		database: "postgres",
+		auth: "better-auth",
+		authMethods: ["password", "orgs"],
+		addons: ["authz", "admin", "entitlements"],
+		pm: "pnpm",
+	}),
+	// audit log with authz's changes copied in, delete guards, organizations
+	scenario("dz-pg-audit", {
+		orm: "drizzle",
+		database: "postgres",
+		auth: "better-auth",
+		authMethods: ["password", "orgs"],
+		addons: ["authz", "audit", "delete-guards"],
+		pm: "pnpm",
+	}),
+	// one tenant: the Prisma store on MySQL
+	scenario("pr-my-audit", {
+		orm: "prisma",
+		database: "mysql",
+		auth: "better-auth",
+		authMethods: ["password"],
+		addons: ["authz", "audit", "delete-guards"],
+		pm: "pnpm",
+	}),
 	// Keycloak tokens next to password sign-in, with organizations recorded from the token
 	scenario("ba-password-keycloak-orgs", {
 		orm: "prisma",
@@ -188,4 +242,22 @@ export const SCENARIOS: Scenario[] = [
 		addons: ["authz", "admin"],
 		pm: "pnpm",
 	}),
+	// apps made by released CLIs, upgraded to this one
+	// 0.15.2 adds admin, storage and i18n: files later codemods move or rewrite (as in real apps)
+	...(
+		[
+			["0.15.2", ["authz", "jobs", "notifications", "email", "admin", "storage", "i18n"]],
+			["0.21.0", ["authz", "jobs", "notifications", "email"]],
+		] as const
+	).map(([from, addons]) =>
+		scenario(`upgrade-from-${from.replaceAll(".", "-")}`, {
+			orm: "drizzle",
+			database: "postgres",
+			auth: "better-auth",
+			authMethods: ["password", "orgs"],
+			addons: [...addons],
+			pm: "pnpm",
+			from,
+		}),
+	),
 ];

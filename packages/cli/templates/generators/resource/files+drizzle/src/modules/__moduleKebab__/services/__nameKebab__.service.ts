@@ -3,6 +3,7 @@ import { db, type Executor } from "#core/db/client";
 import { newId } from "@tatara/db";
 import { NotFoundError } from "@tatara/http";
 import type { PaginationQuery } from "@tatara/http";
+// tatara:slot service-imports
 import { __namePluralCamel__ } from "#modules/__moduleKebab__/db/__nameKebab__.schema";
 import type {
 	Create__namePascal__Input,
@@ -74,5 +75,6 @@ export async function update__namePascal__(
 
 export async function remove__namePascal__(id: string, executor: Executor = db): Promise<void> {
 	await get__namePascal__(id, executor);
+	// tatara:slot before-delete
 	await executor.delete(__namePluralCamel__).where(eq(__namePluralCamel__.id, id));
 }

@@ -1,4 +1,3 @@
-import { glob } from "tinyglobby";
 import type { Codemod } from "../codemods.ts";
 
 /** The argument list of the call whose `(` is at `open`, split at top-level commas, and its end. */
@@ -82,10 +81,7 @@ export const errorOptions: Codemod = {
 	description:
 		"NotFoundError, ConflictError and ServiceUnavailableError take (message?, { code?, details? })",
 	async run(ctx) {
-		const files = await glob(["src/**/*.ts", "tests/**/*.ts"], {
-			cwd: ctx.project.root,
-			ignore: ["src/generated/**"],
-		});
+		const files = await ctx.list(["src/**/*.ts", "tests/**/*.ts"]);
 		let changed = 0;
 		for (const path of files) {
 			const text = await ctx.read(path);

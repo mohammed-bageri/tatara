@@ -79,12 +79,16 @@ export async function startTemporalWorker(options: StartWorkerOptions): Promise<
 			void shutdown(1, logger);
 		},
 	);
-	onShutdown("temporal worker", async () => {
-		stopping = true;
-		if (worker.getState() === "RUNNING") worker.shutdown();
-		await running;
-		await connection.close();
-	});
+	onShutdown(
+		"temporal worker",
+		async () => {
+			stopping = true;
+			if (worker.getState() === "RUNNING") worker.shutdown();
+			await running;
+			await connection.close();
+		},
+		{ phase: "drain" },
+	);
 	logger.info(
 		{ taskQueue: queue, namespace: temporal.config.namespace },
 		"temporal worker started",

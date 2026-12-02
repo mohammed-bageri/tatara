@@ -1,4 +1,4 @@
-/** @tatara/ai: one AI client over Gemini and OpenAI with fallback, cost estimates, JSON and embeddings. */
+/** @tatara/ai: one AI client over Gemini and OpenAI with fallback, streaming, tools, JSON and embeddings. */
 export {
 	type AI,
 	type AIConfig,
@@ -11,19 +11,26 @@ export {
 	createAI,
 	type EmbedOptions,
 	type GenerateOptions,
+	type JsonOptions,
 	type ProviderName,
+	RETRY_PROFILES,
+	type RetryOption,
+	type RetryProfile,
 } from "./client.ts";
 export {
 	AIError,
 	type AIErrorCode,
 	type AIErrorKind,
 	type AIErrorOptions,
+	AITimeoutError,
 	classifyByMessage,
 	classifyByStatus,
 	classifyError,
+	EmbeddingDimensionError,
 	isAIError,
 	isBlockedResponse,
 	isExhaustionError,
+	isTimeoutError,
 	isTransientError,
 } from "./errors.ts";
 export {
@@ -40,5 +47,30 @@ export {
 	openaiProvider,
 } from "./openai.ts";
 export { DEFAULT_PRICING, estimateCostUsd, type ModelPrice, type PricingTable } from "./pricing.ts";
-export type { AIFileInput, AIProvider, AIProviderResult, AIRequest, AIUsage } from "./types.ts";
+export { type StandardSchemaLike, toJsonSchema } from "./schema.ts";
+export { type AIStream, type AIStreamResult, type SSEOptions, sseResponse } from "./stream.ts";
+export {
+	type AITool,
+	type AIToolContext,
+	type AIToolResult,
+	type AIToolStep,
+	defineTool,
+	type RunToolsOptions,
+	type RunToolsResult,
+} from "./tools.ts";
+export type {
+	AIEmbeddingResult,
+	AIEmbedRequest,
+	AIFileInput,
+	AIMessage,
+	AIProvider,
+	AIProviderResult,
+	AIRequest,
+	AIResponseFormat,
+	AIStreamChunk,
+	AIToolCall,
+	AIToolChoice,
+	AIToolSpec,
+	AIUsage,
+} from "./types.ts";
 export { cosineSimilarity } from "./vector.ts";

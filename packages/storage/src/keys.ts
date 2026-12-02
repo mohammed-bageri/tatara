@@ -1,4 +1,5 @@
 /** Object keys: file-name sanitising, per-context upload keys, public URLs and key owners. */
+import type { UploadPolicy } from "./content.ts";
 
 const MAX_FILE_NAME = 200;
 
@@ -49,9 +50,15 @@ export type UploadContextHandler<C extends UploadContextBase, T extends C["type"
 	args: UploadKeyArgs,
 ) => string;
 
-/** Handlers for some of an app's context types; modules each declare the ones they own. */
+/** A context's key rule plus what it accepts (checked by `finalizeUpload`). */
+export interface UploadContextEntry<C extends UploadContextBase, T extends C["type"] = C["type"]> {
+	key: UploadContextHandler<C, T>;
+	policy: UploadPolicy;
+}
+
+/** Handlers (or handler + policy) for some of an app's context types; modules each declare the ones they own. */
 export type UploadContextHandlers<C extends UploadContextBase> = {
-	[T in C["type"]]?: UploadContextHandler<C, T>;
+	[T in C["type"]]?: UploadContextHandler<C, T> | UploadContextEntry<C, T>;
 };
 
 type HandlerMaps<C extends UploadContextBase> =
@@ -70,9 +77,13 @@ export interface UploadKeys<C extends UploadContextBase> {
 	readonly publicPrefix: string;
 	/** the key for a new upload; throws for a context type no handler covers */
 	generate(organizationId: string, context: C, fileName: string): Promise<string>;
+	/** the policy the context declares, or undefined; throws for an unknown context type */
+	policy(context: C): Promise<UploadPolicy | undefined>;
 }
 
-type AnyHandler = (context: UploadContextBase, args: UploadKeyArgs) => string;
+type AnyHandler =
+	| ((context: UploadContextBase, args: UploadKeyArgs) => string)
+	| { key: (context: UploadContextBase, args: UploadKeyArgs) => string; policy: UploadPolicy };
 
 /** Upload-key generation over app-declared contexts. */
 export function uploadKeys<C extends UploadContextBase>({
@@ -88,13 +99,22 @@ export function uploadKeys<C extends UploadContextBase>({
 			AnyHandler
 		>;
 	};
+	const find = async (context: C) => {
+		merged ??= load();
+		const handler = (await merged)[context.type];
+		if (!handler) throw new Error(`Unknown upload context type: ${JSON.stringify(context)}`);
+		return handler;
+	};
 	return {
 		publicPrefix,
+		async policy(context) {
+			const handler = await find(context);
+			return typeof handler === "function" ? undefined : handler.policy;
+		},
 		async generate(organizationId, context, fileName) {
-			merged ??= load();
-			const handler = (await merged)[context.type];
-			if (!handler) throw new Error(`Unknown upload context type: ${JSON.stringify(context)}`);
-			return handler(context, {
+			const handler = await find(context);
+			const key = typeof handler === "function" ? handler : handler.key;
+			return key(context, {
 				organizationId,
 				timestamp: now(),
 				safeFileName: sanitizeFileName(fileName),
@@ -106,11 +126,11 @@ export function uploadKeys<C extends UploadContextBase>({
 
 /**
  * The public URL of a key in a publicly readable prefix, or null when no base URL is configured
- * (the caller then falls back to a signed URL).
+ * (the caller then falls back to a signed URL). Encodes the key to handle special characters.
  */
 export function publicUrl(baseUrl: string | undefined | null, key: string): string | null {
 	if (!baseUrl) return null;
-	return `${baseUrl.replace(/\/+$/, "")}/${key}`;
+	return `${baseUrl.replace(/\/+$/, "")}/${key.split("/").map(encodeURIComponent).join("/")}`;
 }
 
 const escapeRegExp = (s: string) => s.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");

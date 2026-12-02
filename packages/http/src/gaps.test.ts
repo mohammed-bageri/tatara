@@ -1,6 +1,6 @@
 import { createRoute, z } from "@hono/zod-openapi";
 import { pino } from "pino";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import {
 	clientIp,
 	corsOrigin,
@@ -84,6 +84,25 @@ describe("rateLimit", () => {
 		counter.failing = true;
 		for (let i = 0; i < 3; i++)
 			expect((await a.request("/x", { headers: { "x-who": "a" } })).status).toBe(200);
+	});
+
+	it.each([
+		["the seconds left in the window", async () => 12_300, "13"],
+		["at least 1 second", async () => 40, "1"],
+		["the whole window when ttl fails", async () => Promise.reject(new Error("down")), "60"],
+		["the whole window when the key has no expiry", async () => null, "60"],
+	])("sends Retry-After as %s", async (_label, ttl, expected) => {
+		const counter = Object.assign(memoryCounter(), { ttl: vi.fn(ttl) });
+		const a = app();
+		a.get("/x", rateLimit({ counter, name: "x", key: () => "a", windowMs: 60_000, max: 1 }), (c) =>
+			c.json({ ok: true }),
+		);
+		handleErrors(a);
+		expect((await a.request("/x")).status).toBe(200);
+		const limited = await a.request("/x");
+		expect(limited.status).toBe(429);
+		expect(limited.headers.get("Retry-After")).toBe(expected);
+		expect(counter.ttl).toHaveBeenCalledWith("rate:x:a");
 	});
 });
 

@@ -111,7 +111,6 @@ export function drizzleEventStore<Executor = unknown>(
 	const due = ({ now, staleBefore }: DueFilter) =>
 		or(
 			and(eq(D.status, "failed"), lte(D.nextAttemptAt, now)),
-			and(eq(D.status, "pending"), lt(D.createdAt, staleBefore)),
 			and(eq(D.status, "running"), lt(D.claimedAt, staleBefore)),
 		);
 
@@ -120,6 +119,14 @@ export function drizzleEventStore<Executor = unknown>(
 			if (rows.length === 0) return;
 			// biome-ignore lint/suspicious/noExplicitAny: the app's db or transaction
 			await (executor as any).insert(events).values(rows.map(toRow));
+		},
+
+		async insertPublishedEvents(executor, rows, publishedAt) {
+			if (rows.length === 0) return;
+			// biome-ignore lint/suspicious/noExplicitAny: the app's db or transaction
+			await (executor as any)
+				.insert(events)
+				.values(rows.map((row) => ({ ...toRow(row), [prop("publishedAt")]: publishedAt })));
 		},
 
 		async relayBatch({ ids, limit, now }, publish) {
@@ -135,7 +142,7 @@ export function drizzleEventStore<Executor = unknown>(
 					// event) never waits on the relay, even when the relay dispatches in its own process
 					.for("no key update", { skipLocked: true });
 				if (rows.length === 0) return 0;
-				const published = await publish(rows);
+				const published = await publish(rows, tx);
 				if (published.length > 0) {
 					await tx
 						.update(events)
@@ -190,6 +197,13 @@ export function drizzleEventStore<Executor = unknown>(
 				.where(and(eq(D.id, id), due(filter)))
 				.returning();
 			return row ? toDelivery(row) : null;
+		},
+
+		async renewDelivery(claim, now) {
+			await db
+				.update(deliveries)
+				.set({ claimedAt: now })
+				.where(and(eq(D.id, claim.id), eq(D.claimToken, claim.token)));
 		},
 
 		async settleDelivery(claim, outcome) {

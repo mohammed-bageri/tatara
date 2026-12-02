@@ -135,7 +135,7 @@ export const betterAuth: Feature = {
 			order: 1,
 			content: [
 				'if (name === "api") {',
-				'\tapp.on(["GET", "POST"], `${API_PREFIX}/auth/*`, (c) =>\n\t\tauth.handler(withClientIp(c.req.raw, clientIp(c, { trustedHops: env.TRUSTED_PROXY_HOPS }))),\n\t);',
+				'\tapp.on(["GET", "POST"], `${API_PREFIX}/auth/*`, (c) =>\n\t\tauth.handler(withClientIp(c.req.raw, clientIp(c))),\n\t);',
 				"\tif (outbox.enabled) {",
 				'\t\tapp.get(`${API_PREFIX}/dev/outbox`, (c) => c.json({ messages: outbox.read(c.req.query("to")) }));',
 				"\t}",
@@ -282,6 +282,12 @@ export const authPassword: Feature = {
 		},
 	],
 	slots: [
+		{
+			// better-auth's reset link carries the reset token in its path
+			file: "src/core/http/redact.ts",
+			slot: "secret-paths",
+			content: '"/api/auth/reset-password/:token",',
+		},
 		{
 			file: "src/modules/users/services/auth.ts",
 			slot: "imports",
@@ -522,6 +528,12 @@ export const authKeycloak: Feature = {
 			schema: 'z.string().default("__APP_NAME__-api")',
 			example: "__APP_NAME__-api",
 			comment: "Tokens must carry this audience",
+		},
+		{
+			key: "KEYCLOAK_JWKS_URL",
+			schema: "z.url().optional()",
+			example: "",
+			comment: "Optional JWKS URL override; when absent, derives from KEYCLOAK_URL/KEYCLOAK_REALM",
 		},
 	],
 	compose: {

@@ -1,6 +1,6 @@
 {
 	"$schema": "https://json-schema.org/draft/2020-12/schema",
-	"$id": "https://raw.githubusercontent.com/mohammed-bageri/tatara/main/schema/tatara.json",
+	"$id": "https://unpkg.com/@tatara/cli/schema.json",
 	"title": "tatara.json",
 	"description": "What a tatara app was created with; read by the tatara CLI's generators.",
 	"type": "object",
@@ -47,6 +47,10 @@
 			"items": {
 				"enum": [
 					"authz",
+					"api-keys",
+					"entitlements",
+					"audit",
+					"delete-guards",
 					"jobs",
 					"events",
 					"cache",
@@ -57,7 +61,8 @@
 					"storage",
 					"email",
 					"i18n",
-					"ai"
+					"ai",
+					"temporal"
 				]
 			},
 			"uniqueItems": true

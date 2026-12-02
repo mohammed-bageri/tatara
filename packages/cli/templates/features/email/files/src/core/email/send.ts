@@ -1,20 +1,11 @@
-import { createMailer, type EmailDefinition, renderEmail } from "@tatara/email";
-import { env } from "#core/config/env";
-import { logger } from "#core/logging/logger";
+import { type EmailDefinition, renderEmail } from "@tatara/email";
+import { mailer } from "#core/email/mailer";
 import type { emails } from "#generated/emails";
 
 export type { EmailMessage } from "@tatara/email";
 
-/** Sends through SMTP (Mailpit locally) or Mailgun, or logs it when EMAIL_DRIVER=console. */
-export const { send: sendEmail } = createMailer({
-	driver: env.EMAIL_DRIVER,
-	smtpUrl: env.SMTP_URL,
-	...(env.MAILGUN_API_KEY && env.MAILGUN_DOMAIN
-		? { mailgun: { apiKey: env.MAILGUN_API_KEY, domain: env.MAILGUN_DOMAIN, apiUrl: env.MAILGUN_API_URL } }
-		: {}),
-	from: env.EMAIL_FROM,
-	logger,
-});
+/** Sends straight through the mailer (an app without a database has no queue). */
+export const { send: sendEmail } = mailer;
 
 type Templates = { [E in (typeof emails)[number] as E["name"]]: Parameters<E["render"]>[0] };
 

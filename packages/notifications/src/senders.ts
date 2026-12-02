@@ -9,8 +9,11 @@ export function twilioSms(options: {
 	authToken: string;
 	/** a Twilio number or messaging service sid (MG…) */
 	from: string;
+	/** Request timeout in milliseconds (default 10000) */
+	timeout?: number;
 	fetch?: typeof fetch;
 }): SmsSender {
+	const timeoutMs = options.timeout ?? 10000;
 	return {
 		async send(to, text) {
 			const body = new URLSearchParams({ To: to, Body: text });
@@ -23,6 +26,7 @@ export function twilioSms(options: {
 						authorization: `Basic ${Buffer.from(`${options.accountSid}:${options.authToken}`).toString("base64")}`,
 					},
 					body,
+					signal: AbortSignal.timeout(timeoutMs),
 				},
 			);
 			if (!res.ok) throw new Error(`Twilio answered ${res.status}: ${await res.text()}`);
@@ -68,9 +72,12 @@ export function fcmPush(options: {
 	clientEmail: string;
 	/** the service account's private key (PEM); "\n" escapes from env files are fine */
 	privateKey: string;
+	/** Request timeout in milliseconds (default 10000) */
+	timeout?: number;
 	fetch?: typeof fetch;
 }): PushSender {
 	const http = options.fetch ?? fetch;
+	const timeoutMs = options.timeout ?? 10000;
 	const key = options.privateKey.replace(/\\n/g, "\n");
 	let token: { value: string; expiresAt: number } | undefined;
 
@@ -94,6 +101,7 @@ export function fcmPush(options: {
 				grant_type: "urn:ietf:params:oauth:grant-type:jwt-bearer",
 				assertion: `${header}.${claims}.${base64url(signature)}`,
 			}),
+			signal: AbortSignal.timeout(timeoutMs),
 		});
 		if (!res.ok) throw new Error(`Google OAuth answered ${res.status}: ${await res.text()}`);
 		const body = (await res.json()) as { access_token: string; expires_in: number };
@@ -127,6 +135,7 @@ export function fcmPush(options: {
 										...(content.link ? { webpush: { fcm_options: { link: content.link } } } : {}),
 									},
 								}),
+								signal: AbortSignal.timeout(timeoutMs),
 							},
 						);
 						if (res.ok) {

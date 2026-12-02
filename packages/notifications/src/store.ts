@@ -55,3 +55,45 @@ export interface NotificationStore {
 	addPushToken(userId: string, token: string, device: string | null): Promise<void>;
 	removePushTokens(tokens: readonly string[]): Promise<void>;
 }
+
+export type DigestFrequency = "off" | "hourly" | "daily";
+
+/** One user's choices in one org. */
+export interface NotificationPreferences {
+	/** category name → channel → on or off; a channel not listed keeps the category's default */
+	channels: Record<string, Partial<Record<Channel, boolean>>>;
+	/** wall-clock "HH:MM" in `timezone`; `start` after `end` wraps past midnight */
+	quietHours: { start: string; end: string } | null;
+	/** IANA, e.g. "Asia/Riyadh" */
+	timezone: string;
+	/** batches non-urgent email into one */
+	digest: DigestFrequency;
+	/** the local hour (0–23) a daily digest goes out */
+	digestHour: number;
+}
+
+/** A channel held back by quiet hours or for a digest, until `releaseAt`. */
+export interface DeferredDelivery {
+	id: string;
+	orgId: string;
+	userId: string;
+	notification: string;
+	channel: Channel;
+	/** the job's data, as queued */
+	data: unknown;
+	/** the delivery's idempotency key: one deferral per key and channel */
+	key: string;
+	digest: boolean;
+	releaseAt: Date;
+}
+
+/** Preferences and deferred deliveries; Drizzle and Prisma stores ship with the package. */
+export interface NotificationPreferenceStore {
+	get(orgId: string, userId: string): Promise<NotificationPreferences | null>;
+	set(orgId: string, userId: string, preferences: NotificationPreferences): Promise<void>;
+	/** idempotent: a second deferral of the same key and channel changes nothing */
+	defer(item: DeferredDelivery): Promise<void>;
+	/** deferrals whose `releaseAt` has passed, oldest first */
+	due(now: Date, limit: number): Promise<DeferredDelivery[]>;
+	remove(ids: readonly string[]): Promise<void>;
+}

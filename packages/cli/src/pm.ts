@@ -15,7 +15,8 @@ export function pmCommands(pm: PackageManager): PmCommands {
 	switch (pm) {
 		case "pnpm":
 			return {
-				install: ["pnpm", "install"],
+				// the CLI installs right after changing package.json; CI would refuse a frozen lockfile
+				install: ["pnpm", "install", "--no-frozen-lockfile"],
 				run: "pnpm",
 				exec: "pnpm exec",
 				dlx: ["pnpm", "dlx"],

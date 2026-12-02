@@ -8,7 +8,7 @@ import { resolve } from "node:path";
 
 const FILE = resolve(import.meta.dirname, "../packages/cli/templates/versions.json");
 /** keep these on the runtime's major line */
-const MAJOR_PINS: Record<string, number> = { "@types/node": 24 };
+const MAJOR_PINS: Record<string, number> = { "@types/node": 24, "@google-cloud/storage": 7 };
 
 function view(spec: string, field: string): unknown {
 	return JSON.parse(execFileSync("npm", ["view", spec, field, "--json"], { encoding: "utf8" }));

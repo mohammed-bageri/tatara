@@ -84,6 +84,15 @@ describe("publicUrl", () => {
 		expect(publicUrl(undefined, "public/a.png")).toBeNull();
 		expect(publicUrl("", "public/a.png")).toBeNull();
 	});
+
+	it("encodes each key segment but keeps the slashes", () => {
+		expect(publicUrl("https://cdn.example.com", "public/my file#1?.png")).toBe(
+			"https://cdn.example.com/public/my%20file%231%3F.png",
+		);
+		expect(publicUrl("https://cdn.example.com", "public/عقد.pdf")).toBe(
+			"https://cdn.example.com/public/%D8%B9%D9%82%D8%AF.pdf",
+		);
+	});
 });
 
 describe("organizationIdFromKey", () => {

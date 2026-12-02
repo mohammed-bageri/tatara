@@ -11,6 +11,9 @@ import {
 	type EmailQueueOptions,
 	memoryEmailQueueStore,
 	memorySuppressionStore,
+	messageVariables,
+	renderMessage,
+	runEmailQueue,
 } from "./index.ts";
 
 const logger = pino({ level: "silent" });
@@ -321,5 +324,234 @@ describe("definitionRenderer", () => {
 		expect(sent[0]).toMatchObject({ subject: "Welcome", html: "<main><p>Hi Ada</p></main>" });
 		const job = { templateKey: "other", variables: {}, language: "en" };
 		expect(await render(job as never, {})).toBeNull();
+	});
+});
+
+describe("after a successful send", () => {
+	it("logs a failed status update and neither retries nor resends", async () => {
+		const { queue, store, mailer, advance } = setup();
+		const update = store.update.bind(store);
+		vi.spyOn(store, "update").mockImplementation(async (id, patch, lease) => {
+			if (patch.status === "sent") throw new Error("connection lost");
+			return update(id, patch, lease);
+		});
+		await queue.enqueue(input());
+		expect(await queue.process()).toEqual({ processed: 1, failed: 0 });
+		expect([...store.jobs.values()][0]?.status).toBe("processing");
+		expect(store.sendLog).toHaveLength(1);
+		// past the first retry's backoff, within the lease
+		advance(2 * 60 * 1000);
+		await queue.process();
+		expect(mailer.send).toHaveBeenCalledTimes(1);
+	});
+
+	it("logs a failed send-log write and neither retries nor resends", async () => {
+		const { queue, store, mailer, advance } = setup();
+		vi.spyOn(store, "log").mockRejectedValue(new Error("connection lost"));
+		await queue.enqueue(input());
+		expect(await queue.process()).toEqual({ processed: 1, failed: 0 });
+		expect([...store.jobs.values()][0]?.status).toBe("sent");
+		advance(60 * 60 * 1000);
+		await queue.process();
+		expect(mailer.send).toHaveBeenCalledTimes(1);
+	});
+});
+
+describe("suppression reasons", () => {
+	const unsubscribe: EmailQueueOptions["unsubscribe"] = {
+		tokens: createUnsubscribeTokens({ secret: "s3cret" }),
+		urls: async (_job, token) => ({
+			page: `https://app/u/${token}`,
+			oneClick: `https://api/u/${token}`,
+		}),
+	};
+
+	it("an unsubscribe cancels only jobs with an unsubscribe link", async () => {
+		const { queue, store, sent, suppressions } = setup({ unsubscribe });
+		await suppressions.suppress({
+			orgId: "org-1",
+			address: "ada@example.com",
+			reason: "unsubscribed",
+		});
+		await queue.enqueue(input({ idempotencyKey: "digest", unsubscribeLink: true }));
+		await queue.enqueue(input({ idempotencyKey: "reset" }));
+		await queue.process();
+		const byKey = new Map([...store.jobs.values()].map((j) => [j.idempotencyKey, j.status]));
+		expect(byKey).toEqual(
+			new Map([
+				["digest", "cancelled"],
+				["reset", "sent"],
+			]),
+		);
+		expect(sent).toHaveLength(1);
+	});
+
+	it.each(["bounced", "complained"] as const)("%s cancels every job", async (reason) => {
+		const { queue, store, sent, suppressions } = setup({ unsubscribe });
+		await suppressions.suppress({ orgId: "org-1", address: "ada@example.com", reason });
+		await queue.enqueue(input({ idempotencyKey: "digest", unsubscribeLink: true }));
+		await queue.enqueue(input({ idempotencyKey: "reset" }));
+		await queue.process();
+		expect([...store.jobs.values()].map((j) => j.status)).toEqual(["cancelled", "cancelled"]);
+		expect(sent).toHaveLength(0);
+	});
+});
+
+describe("leases", () => {
+	const LEASE = 60_000;
+
+	/** two workers on one store and clock; `during(worker, to)` runs inside each send */
+	function workers(during: (worker: "a" | "b", to: string) => Promise<void> = async () => {}) {
+		const store = memoryEmailQueueStore();
+		let clock = new Date("2026-01-01T10:00:00Z");
+		const sends: { worker: "a" | "b"; to: string }[] = [];
+		const make = (worker: "a" | "b") =>
+			createEmailQueue({
+				store,
+				mailer: {
+					send: async (m: EmailMessage) => {
+						sends.push({ worker, to: String(m.to) });
+						await during(worker, String(m.to));
+						return { id: `<${worker}-${sends.length}>` };
+					},
+				},
+				render: () => ({ subject: "Hi", text: "Hello" }),
+				leaseMs: LEASE,
+				logger,
+				now: () => clock,
+			});
+		const advance = (ms: number) => {
+			clock = new Date(clock.getTime() + ms);
+		};
+		const enqueue = async (n: number) => {
+			for (let i = 1; i <= n; i++)
+				await a.enqueue(input({ recipient: `u${i}@example.com`, idempotencyKey: `k${i}` }));
+		};
+		const a = make("a");
+		const b = make("b");
+		return { store, sends, a, b, advance, enqueue };
+	}
+
+	it("renews the lease of the batch's later jobs, so another worker can't reclaim them", async () => {
+		const w = workers(async (worker) => {
+			if (worker !== "a") return;
+			w.advance(0.4 * LEASE);
+			await w.b.process();
+		});
+		await w.enqueue(4);
+		expect(await w.a.process()).toEqual({ processed: 4, failed: 0 });
+		expect(w.sends.map((s) => s.worker)).toEqual(["a", "a", "a", "a"]);
+		expect([...w.store.jobs.values()].map((j) => [j.status, j.attempts])).toEqual(
+			Array(4).fill(["sent", 1]),
+		);
+	});
+
+	it("a worker whose job was reclaimed doesn't send it again", async () => {
+		const w = workers(async (worker, to) => {
+			// worker a stalls on its first job past the lease; b reclaims the batch meanwhile
+			if (worker === "a" && to === "u1@example.com") {
+				w.advance(2 * LEASE);
+				await w.b.process();
+			}
+		});
+		await w.enqueue(2);
+		await w.a.process();
+		const sendsTo = (to: string) => w.sends.filter((s) => s.to === to).map((s) => s.worker);
+		// u1 was mid-send at a when b took it: at-least-once; u2 a never started, so b alone sends it
+		expect(sendsTo("u1@example.com")).toEqual(["a", "b"]);
+		expect(sendsTo("u2@example.com")).toEqual(["b"]);
+	});
+
+	it("a worker whose job was reclaimed doesn't overwrite the new owner's status", async () => {
+		const w = workers(async (worker) => {
+			if (worker !== "a") return;
+			w.advance(2 * LEASE);
+			await w.b.process();
+			throw new Error("timeout");
+		});
+		await w.enqueue(1);
+		await w.a.process();
+		w.advance(60 * 60 * 1000);
+		await w.a.process();
+		const [job] = [...w.store.jobs.values()];
+		expect(job).toMatchObject({ status: "sent", attempts: 2, lastError: null });
+		expect(w.sends.map((s) => s.worker)).toEqual(["a", "b"]);
+		expect(w.store.sendLog.map((e) => e.status)).toEqual(["sent"]);
+	});
+});
+
+describe("pre-rendered messages", () => {
+	it("send their content, headers, tags and priority, with the unsubscribe link in both parts", async () => {
+		const tokens = createUnsubscribeTokens({ secret: "s3cret" });
+		const { queue, sent } = setup({
+			render: (job, context) => renderMessage(job, context),
+			unsubscribe: {
+				tokens,
+				urls: async (_job, token) => ({
+					page: `https://a/u/${token}`,
+					oneClick: `https://a/u/${token}`,
+				}),
+			},
+		});
+		await queue.enqueue(
+			input({
+				templateKey: "message",
+				unsubscribeLink: true,
+				variables: messageVariables({
+					subject: "Hi",
+					text: "Hello",
+					html: "<html><body><p>Hello</p></body></html>",
+					headers: { "X-Kind": "digest" },
+					tags: ["digest"],
+					priority: true,
+				}),
+			}),
+		);
+		await queue.process();
+		expect(sent[0]).toMatchObject({ subject: "Hi", tags: ["digest"], priority: true });
+		expect(sent[0]?.headers).toMatchObject({
+			"X-Kind": "digest",
+			"List-Unsubscribe-Post": "List-Unsubscribe=One-Click",
+		});
+		expect(sent[0]?.html).toMatch(
+			/<p>Hello<\/p><p[^>]*><a href="https:\/\/a\/u\/[^"]+">Unsubscribe<\/a><\/p><\/body>/,
+		);
+		expect(sent[0]?.text).toMatch(/^Hello\n\nUnsubscribe: https:\/\/a\/u\//);
+	});
+
+	it("leave template jobs to the template renderer", () => {
+		const job = { variables: { name: "Ada" }, language: "en" } as never;
+		expect(renderMessage(job)).toBeNull();
+	});
+});
+
+describe("runEmailQueue", () => {
+	it("processes on an interval and stop waits for the run in progress", async () => {
+		vi.useFakeTimers();
+		try {
+			let finish = () => {};
+			const process = vi.fn(
+				() =>
+					new Promise<{ processed: number; failed: number }>((r) => {
+						finish = () => r({ processed: 1, failed: 0 });
+					}),
+			);
+			const runner = runEmailQueue({ process }, { intervalMs: 1000, logger });
+			await vi.advanceTimersByTimeAsync(2500);
+			// the second tick found the first run still going
+			expect(process).toHaveBeenCalledTimes(1);
+			let stopped = false;
+			const stopping = runner.stop().then(() => {
+				stopped = true;
+			});
+			await vi.advanceTimersByTimeAsync(0);
+			expect(stopped).toBe(false);
+			finish();
+			await stopping;
+			await vi.advanceTimersByTimeAsync(5000);
+			expect(process).toHaveBeenCalledTimes(1);
+		} finally {
+			vi.useRealTimers();
+		}
 	});
 });
