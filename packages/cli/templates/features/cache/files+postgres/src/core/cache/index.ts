@@ -14,7 +14,7 @@ function redis(): CacheStore {
 	const client = new Redis(env.REDIS_URL, { lazyConnect: true, maxRetriesPerRequest: 3 });
 	onShutdown("cache", async () => {
 		await client.quit();
-	});
+	}, { phase: "close" });
 	return redisStore(client);
 }
 
@@ -23,7 +23,7 @@ function postgres(): CacheStore {
 	const pool = new pg.Pool({ connectionString: env.DATABASE_URL, max: 5 });
 	onShutdown("cache", async () => {
 		await pool.end();
-	});
+	}, { phase: "close" });
 	return postgresStore(pool);
 }
 

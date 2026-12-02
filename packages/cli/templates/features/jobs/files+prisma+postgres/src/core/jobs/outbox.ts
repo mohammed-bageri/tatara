@@ -6,7 +6,7 @@ import type { Executor } from "#core/db/client";
 
 /** A small pool for the Postgres job driver (Prisma keeps its own connections to itself). */
 export const outboxPool: Queryable = new pg.Pool({ connectionString: env.DATABASE_URL, max: 5 });
-onShutdown("jobs-pool", () => (outboxPool as pg.Pool).end());
+onShutdown("jobs-pool", () => (outboxPool as pg.Pool).end(), { phase: "close" });
 
 /**
  * `enqueue(topic, data, { executor: inTransaction(tx) })`: with JOBS_DRIVER=postgres the job is

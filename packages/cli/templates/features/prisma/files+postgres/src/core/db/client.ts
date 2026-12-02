@@ -16,4 +16,4 @@ export type Executor = Database | Transaction;
 registerReadinessCheck("database", async () => {
 	await db.$queryRaw`SELECT 1`;
 });
-onShutdown("database", () => db.$disconnect());
+onShutdown("database", () => db.$disconnect(), { phase: "close" });

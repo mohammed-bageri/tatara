@@ -28,7 +28,7 @@
 		"@hono/zod-openapi": "^1.6.3",
 		"@hono/node-server": "^2.1.5",
 		"@scalar/hono-api-reference": "^0.12.12",
-		"@tatara/core": "^0.2.1"
+		"@tatara/core": "^0.2.3"
 	},
 	"devDependencies": {
 		"hono": "^4.13.13",

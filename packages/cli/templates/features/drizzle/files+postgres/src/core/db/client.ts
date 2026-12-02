@@ -17,4 +17,4 @@ export type Executor = Database | Transaction;
 registerReadinessCheck("database", async () => {
 	await pool.query("select 1");
 });
-onShutdown("database", () => pool.end());
+onShutdown("database", () => pool.end(), { phase: "close" });
