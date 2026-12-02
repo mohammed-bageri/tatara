@@ -17,7 +17,7 @@ export async function startWorker(options: WorkerOptions): Promise<() => Promise
 		concurrency: options.concurrency,
 		logger,
 	});
-	onShutdown("worker", stop);
+	onShutdown("worker", stop, { phase: "drain" });
 	logger.info({ driver: driver.name, topics: consumers.map((c) => c.topic) }, "worker started");
 	return stop;
 }

@@ -9,9 +9,13 @@ export function lazyRedis(url: string): () => Redis {
 		if (!client) {
 			const connection = new Redis(url, { maxRetriesPerRequest: null });
 			client = connection;
-			onShutdown("redis", async () => {
-				await connection.quit();
-			});
+			onShutdown(
+				"redis",
+				async () => {
+					await connection.quit();
+				},
+				{ phase: "close" },
+			);
 		}
 		return client;
 	};

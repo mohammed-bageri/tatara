@@ -27,7 +27,11 @@ export function inlineDriver(options: {
 			jobHandler(
 				typeof consumers === "function" ? await consumers() : consumers,
 				options.logger,
-			))();
+			))().catch((error: unknown) => {
+			// the next send loads them again instead of failing forever
+			handler = undefined;
+			throw error;
+		});
 		return (await handler)(job);
 	};
 	const pending = new Set<Promise<void>>();
@@ -36,14 +40,20 @@ export function inlineDriver(options: {
 	const schedule = (job: JobEnvelope, delayMs: number) => {
 		const run = new Promise<void>((resolve) => {
 			setTimeout(async () => {
-				const outcome = await handle(job);
-				if (outcome.status === "retry")
-					schedule(
-						{ ...job, attempt: job.attempt + 1 },
-						options.retryDelay ? options.retryDelay(outcome.delayMs) : outcome.delayMs,
-					);
-				if (outcome.status === "dead") dead.push(job);
-				resolve();
+				try {
+					const outcome = await handle(job);
+					if (outcome.status === "retry")
+						schedule(
+							{ ...job, attempt: job.attempt + 1 },
+							options.retryDelay ? options.retryDelay(outcome.delayMs) : outcome.delayMs,
+						);
+					if (outcome.status === "dead") dead.push(job);
+				} catch (err) {
+					options.logger.error({ err, jobId: job.id, topic: job.topic }, "job could not run");
+					dead.push(job);
+				} finally {
+					resolve();
+				}
 			}, delayMs);
 		});
 		pending.add(run);
