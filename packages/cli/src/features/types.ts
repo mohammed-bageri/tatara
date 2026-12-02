@@ -8,6 +8,8 @@ export type Addon =
 	| "authz"
 	| "api-keys"
 	| "entitlements"
+	| "audit"
+	| "delete-guards"
 	| "jobs"
 	| "temporal"
 	| "events"

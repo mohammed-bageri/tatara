@@ -52,6 +52,8 @@ export const ADDONS = [
 	"authz",
 	"api-keys",
 	"entitlements",
+	"audit",
+	"delete-guards",
 	"jobs",
 	"temporal",
 	"events",
@@ -175,6 +177,8 @@ async function prompt(name: string, flags: NewFlags): Promise<AppOptions> {
 		authz: "Permission system",
 		"api-keys": "API keys (scoped, org-bound; needs authz)",
 		entitlements: "Entitlements (plans, features, limits)",
+		audit: "Audit log",
+		"delete-guards": "Delete guards (modules veto deletes)",
 		jobs: "Jobs + cron (BullMQ)",
 		temporal: "Durable workflows (Temporal)",
 		events: "Domain events (transactional outbox, Postgres + Drizzle)",
@@ -198,7 +202,11 @@ async function prompt(name: string, flags: NewFlags): Promise<AppOptions> {
 						options: ADDONS.filter(
 							(a) =>
 								!(
-									(a === "authz" || a === "api-keys" || a === "entitlements" || a === "admin") &&
+									(a === "authz" ||
+										a === "api-keys" ||
+										a === "entitlements" ||
+										a === "audit" ||
+										a === "admin") &&
 									auth === "none"
 								) && !(a === "events" && (orm !== "drizzle" || database !== "postgres")),
 						).map((value) => ({ value, label: labels[value] })),

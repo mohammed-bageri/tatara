@@ -45,6 +45,39 @@ importers:
         specifier: ^4.6.7
         version: 4.6.7
 
+  packages/audit:
+    devDependencies:
+      '@hono/zod-openapi':
+        specifier: ^1.6.3
+        version: 1.6.3(hono@4.13.14)(zod@4.6.7)
+      '@tatara/auth':
+        specifier: workspace:^
+        version: link:../auth
+      '@tatara/core':
+        specifier: workspace:^
+        version: link:../core
+      '@tatara/db':
+        specifier: workspace:^
+        version: link:../db
+      '@tatara/http':
+        specifier: workspace:^
+        version: link:../http
+      better-auth:
+        specifier: ^1.7.8
+        version: 1.7.14(@opentelemetry/api@1.10.0)(drizzle-orm@0.45.4(@opentelemetry/api@1.10.0)(@types/pg@8.23.1)(kysely@0.29.7)(mysql2@3.24.6(@types/node@24.19.2))(pg@8.23.1))(mysql2@3.24.6(@types/node@24.19.2))(pg@8.23.1)(vitest@5.0.4(@opentelemetry/api@1.10.0)(@types/node@24.19.2)(vite@8.3.4(@types/node@24.19.2)(terser@5.51.2)(yaml@2.9.1)))
+      drizzle-orm:
+        specifier: ^0.45.4
+        version: 0.45.4(@opentelemetry/api@1.10.0)(@types/pg@8.23.1)(kysely@0.29.7)(mysql2@3.24.6(@types/node@24.19.2))(pg@8.23.1)
+      hono:
+        specifier: ^4.13.13
+        version: 4.13.14
+      pino:
+        specifier: ^10.4.0
+        version: 10.4.0
+      zod:
+        specifier: ^4.6.7
+        version: 4.6.7
+
   packages/auth:
     devDependencies:
       '@hono/node-server':
@@ -212,6 +245,24 @@ importers:
       pino:
         specifier: ^10.4.0
         version: 10.4.0
+      zod:
+        specifier: ^4.6.7
+        version: 4.6.7
+
+  packages/delete-guards:
+    devDependencies:
+      '@hono/zod-openapi':
+        specifier: ^1.6.3
+        version: 1.6.3(hono@4.13.14)(zod@4.6.7)
+      '@tatara/core':
+        specifier: workspace:^
+        version: link:../core
+      '@tatara/http':
+        specifier: workspace:^
+        version: link:../http
+      hono:
+        specifier: ^4.13.13
+        version: 4.13.14
       zod:
         specifier: ^4.6.7
         version: 4.6.7

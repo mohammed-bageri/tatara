@@ -330,6 +330,34 @@ async function smoke(s: Scenario, dir: string, logDir: string): Promise<string[]
 			notes.push("authz");
 		}
 
+		if (s.addons.includes("audit") && s.addons.includes("authz") && crudToken) {
+			// authz copies each change into the audit log
+			const role = await fetch(`${base}/api/authorization/roles`, {
+				method: "POST",
+				headers: auth(crudToken),
+				body: JSON.stringify({ key: "e2e_audited", name: "Audited", grants: [] }),
+			});
+			expect(role.status === 201, `create role: ${role.status}`);
+			const log = await json(
+				await fetch(`${base}/api/audit?action=authz.role_*&limit=20`, { headers: auth(crudToken) }),
+			);
+			const actions = ((log.data as { action: string }[] | undefined) ?? []).map((e) => e.action);
+			expect(actions.includes("authz.role_created"), `audit log: ${JSON.stringify(log)}`);
+			if (crudToken !== user) {
+				const denied = (await fetch(`${base}/api/audit`, { headers: auth(user) })).status;
+				expect(denied === 403, `a plain user read the audit log: ${denied}`);
+			}
+			const purge = await run(
+				"node",
+				["--env-file=.env", "dist/apps/cli/index.mjs", "audit:purge"],
+				{
+					cwd: dir,
+				},
+			);
+			expect(purge.code === 0, `audit:purge: ${purge.out.slice(-300)}`);
+			notes.push("audit");
+		}
+
 		if (s.addons.includes("entitlements") && crudToken) {
 			const orgId = orgHeader["x-org-id"] ?? "default";
 			const premium = async () =>
@@ -695,6 +723,7 @@ const GENERATORS: { kind: string; name: string; when?: (s: Scenario) => boolean 
 	{ kind: "consumer", name: "invoice-paid", when: (s) => s.addons.includes("jobs") },
 	{ kind: "schedule", name: "nightly-close", when: (s) => s.addons.includes("jobs") },
 	{ kind: "permission", name: "ledger", when: (s) => s.addons.includes("authz") },
+	{ kind: "delete-guard", name: "project", when: (s) => s.addons.includes("delete-guards") },
 	{ kind: "activity", name: "send-statement", when: (s) => s.addons.includes("temporal") },
 	{ kind: "workflow", name: "month-end", when: (s) => s.addons.includes("temporal") },
 	{

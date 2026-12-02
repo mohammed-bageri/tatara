@@ -24,6 +24,7 @@ import {
 } from "./constants.ts";
 import {
 	type AuditCursor,
+	type AuditRow,
 	type AuthzStore,
 	type EffectivePermissions,
 	grantKey,
@@ -90,7 +91,15 @@ export interface AuthzOptions {
 	 * (`heldBy: "members"`) grants the permission; authz has no member list of its own.
 	 */
 	listMembers?: (orgId: string, executor?: unknown) => Promise<string[]>;
+	/**
+	 * After each change is written to authz's own log, e.g. to copy it into the app's audit log
+	 * (`fromAuthzChange` in `@tatara/audit`). A rejection fails the call that made the change.
+	 */
+	onAudit?: (change: AuthzAuditChange) => Promise<void> | void;
 }
+
+/** One authorization change, as `onAudit` receives it. */
+export type AuthzAuditChange = Omit<AuditRow, "id" | "at">;
 
 export interface RoleInput {
 	key: string;
@@ -335,14 +344,16 @@ export function createAuthz<K extends string = string>(options: AuthzOptions) {
 		before?: unknown;
 		after?: unknown;
 	}): Promise<void> {
-		await store.writeAudit({
+		const change: AuthzAuditChange = {
 			orgId: input.orgId,
 			actorId: input.actorId,
 			targetUserId: input.targetUserId ?? null,
 			changeType: input.changeType,
 			before: input.before,
 			after: input.after,
-		});
+		};
+		await store.writeAudit(change);
+		await options.onAudit?.(change);
 	}
 
 	/** Newest first; pass the last entry of a page as `before` for the next one. */

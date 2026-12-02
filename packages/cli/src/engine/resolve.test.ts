@@ -27,6 +27,20 @@ describe("validateOptions", () => {
 			{ auth: "none" as const, authMethods: [], addons: ["authz" as const] },
 			/needs an auth provider/,
 		],
+		[
+			{ auth: "none" as const, authMethods: [], addons: ["audit" as const] },
+			/audit add-on needs an auth provider/,
+		],
+		[
+			{
+				orm: "none" as const,
+				database: "none" as const,
+				auth: "none" as const,
+				authMethods: [],
+				addons: ["delete-guards" as const],
+			},
+			/delete-guards add-on needs a database/,
+		],
 	])("rejects %o", (patch, message) => {
 		expect(() => validateOptions({ ...base, ...patch })).toThrow(OptionsError);
 		expect(() => validateOptions({ ...base, ...patch })).toThrow(message);

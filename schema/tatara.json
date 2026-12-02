@@ -49,6 +49,8 @@
 					"authz",
 					"api-keys",
 					"entitlements",
+					"audit",
+					"delete-guards",
 					"jobs",
 					"events",
 					"cache",
