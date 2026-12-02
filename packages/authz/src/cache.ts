@@ -2,8 +2,18 @@ import type { Cache } from "@tatara/cache";
 import type { EffectivePermissions } from "./types.ts";
 
 export interface PermissionCache {
-	get(orgId: string, userId: string, roles: string[]): Promise<EffectivePermissions | undefined>;
-	set(orgId: string, userId: string, roles: string[], value: EffectivePermissions): Promise<void>;
+	get(
+		orgId: string,
+		userId: string,
+		roles: string[],
+	): Promise<{ value?: EffectivePermissions; version?: string }>;
+	set(
+		orgId: string,
+		userId: string,
+		roles: string[],
+		value: EffectivePermissions,
+		version?: string,
+	): Promise<void>;
 	/** Drops cached sets for one member (any org when orgId is omitted). */
 	invalidateMember(userId: string, orgId?: string): Promise<void>;
 	/** Role definitions changed: every cached set may be stale. */
@@ -54,8 +64,8 @@ export function createPermissionCache(
 		return {
 			async get(orgId, userId, roles) {
 				const entry = entries.get(key(orgId, userId, roles));
-				if (!entry || entry.expires < Date.now()) return undefined;
-				return entry.value;
+				if (!entry || entry.expires < Date.now()) return {};
+				return { value: entry.value };
 			},
 			async set(orgId, userId, roles, value) {
 				if (entries.size > 10_000) entries.clear();
@@ -130,27 +140,28 @@ export function createPermissionCache(
 			try {
 				const current = await version(orgId, userId);
 				const local = localCache.get(localKey(orgId, userId, roles));
-				if (local && local.expires >= Date.now() && local.version === current) return local.value;
+				if (local && local.expires >= Date.now() && local.version === current)
+					return { value: local.value, version: current };
 				const cached = await sharedCache.get<SerializedEffectivePermissions>(
 					permKey(orgId, userId, roles, current),
 				);
-				if (!cached) return undefined;
+				if (!cached) return { version: current };
 				const value = deserialize(cached);
 				localCache.set(localKey(orgId, userId, roles), {
 					value,
 					version: current,
 					expires: Date.now() + localTtlMs,
 				});
-				return value;
+				return { value, version: current };
 			} catch (error) {
 				onError?.(error);
-				return undefined;
+				return {};
 			}
 		},
 
-		async set(orgId, userId, roles, value) {
+		async set(orgId, userId, roles, value, versionArg) {
 			try {
-				const current = await version(orgId, userId);
+				const current = versionArg ?? (await version(orgId, userId));
 				await sharedCache.set(permKey(orgId, userId, roles, current), serialize(value), {
 					ttlMs,
 				});

@@ -2,7 +2,7 @@ import { newId } from "@tatara/db";
 import { and, count, desc, eq, gt, inArray, isNull, lt, or } from "drizzle-orm";
 import type { OverlayEffect, Scope } from "./constants.ts";
 import { SYSTEM_ORG_ID } from "./constants.ts";
-import type { AuditRow, AuthzStore, OverlayRow, PermissionGrant, RoleRow } from "./types.ts";
+import type { AuditRow, AuthzStore, OverlayRow, RoleRow } from "./types.ts";
 import { parseLabels } from "./types.ts";
 
 /** The app's authz tables (src/core/authz/db/authz.schema.ts), Postgres or MySQL. */
@@ -81,19 +81,6 @@ export function drizzleAuthzStore(db: any, tables: DrizzleAuthzTables): AuthzSto
 	const visibleTo = (orgId: string) =>
 		or(eq(authzRoles.orgId, SYSTEM_ORG_ID), eq(authzRoles.orgId, orgId));
 
-	async function insertGrants(roleId: string, grants: PermissionGrant[]) {
-		if (grants.length === 0) return;
-		await db.insert(authzRolePermissions).values(
-			grants.map((g) => ({
-				id: newId(),
-				roleId,
-				resource: g.resource,
-				action: g.action,
-				scope: g.scope ?? "",
-			})),
-		);
-	}
-
 	return {
 		async roleGrants(orgId, userId, impliedRoleKeys) {
 			const assigned = await db
@@ -169,34 +156,42 @@ export function drizzleAuthzStore(db: any, tables: DrizzleAuthzTables): AuthzSto
 		},
 
 		async createRole(input) {
-			const id = newId();
-			await db.insert(authzRoles).values({
-				id,
-				orgId: input.orgId,
-				key: input.key,
-				name: input.name,
-				description: input.description,
-				...(input.labels ? { labels: JSON.stringify(input.labels) } : {}),
-				isSystem: input.isSystem,
+			return db.transaction(async (tx) => {
+				const id = newId();
+				await tx.insert(authzRoles).values({
+					id,
+					orgId: input.orgId,
+					key: input.key,
+					name: input.name,
+					description: input.description,
+					...(input.labels ? { labels: JSON.stringify(input.labels) } : {}),
+					isSystem: input.isSystem,
+				});
+				await tx
+					.insert(authzRolePermissions)
+					.values(input.grants.map((g) => ({ id: newId(), roleId: id, ...g })));
+				return id;
 			});
-			await insertGrants(id, input.grants);
-			return id;
 		},
 
 		async updateRole(roleId, input) {
-			const fields = {
-				...(input.name === undefined ? {} : { name: input.name }),
-				...(input.description === undefined ? {} : { description: input.description }),
-				...(input.labels === undefined ? {} : { labels: JSON.stringify(input.labels) }),
-			};
-			await db
-				.update(authzRoles)
-				.set({ ...fields, updatedAt: new Date() })
-				.where(eq(authzRoles.id, roleId));
-			if (input.grants) {
-				await db.delete(authzRolePermissions).where(eq(authzRolePermissions.roleId, roleId));
-				await insertGrants(roleId, input.grants);
-			}
+			await db.transaction(async (tx) => {
+				const fields = {
+					...(input.name === undefined ? {} : { name: input.name }),
+					...(input.description === undefined ? {} : { description: input.description }),
+					...(input.labels === undefined ? {} : { labels: JSON.stringify(input.labels) }),
+				};
+				await tx
+					.update(authzRoles)
+					.set({ ...fields, updatedAt: new Date() })
+					.where(eq(authzRoles.id, roleId));
+				if (input.grants) {
+					await tx.delete(authzRolePermissions).where(eq(authzRolePermissions.roleId, roleId));
+					await tx
+						.insert(authzRolePermissions)
+						.values(input.grants.map((g) => ({ id: newId(), roleId, ...g })));
+				}
+			});
 		},
 
 		async deleteRole(roleId) {
