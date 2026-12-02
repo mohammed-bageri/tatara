@@ -122,6 +122,25 @@ export function envFile(vars: EnvVar[], kind: "example" | "dev" | "test"): strin
 	return `${lines.join("\n")}\n`;
 }
 
+/** `createFinalSchema` for variables required only by another's value (`requiredWhen`). */
+function envRequirements(vars: EnvVar[]): string {
+	const checks = vars.flatMap(({ key, requiredWhen }) => {
+		if (!requiredWhen) return [];
+		const message = `${key} is required when ${requiredWhen.key} is ${requiredWhen.values.join(" or ")}`;
+		return [
+			`\t\t\tif (${JSON.stringify(requiredWhen.values)}.includes(String(values.${requiredWhen.key})) && values.${key} === undefined)
+\t\t\t\tctx.addIssue({ code: "custom", path: ["${key}"], message: "${message}" });`,
+		];
+	});
+	if (checks.length === 0) return "";
+	return `
+\t// some variables are required only for the driver chosen by another
+\tcreateFinalSchema: (shape) =>
+\t\tz.object(shape).superRefine((values, ctx) => {
+${checks.join("\n")}
+\t\t}),`;
+}
+
 export function envModule(vars: EnvVar[]): string {
 	const fields = vars.map((v) => `\t\t${v.key}: ${v.schema},`).join("\n");
 	return `import { createEnv } from "@t3-oss/env-core";
@@ -137,7 +156,7 @@ export const env = createEnv({
 ${fields}
 	},
 	runtimeEnv: process.env,
-	emptyStringAsUndefined: true,
+	emptyStringAsUndefined: true,${envRequirements(vars)}
 });
 `;
 }

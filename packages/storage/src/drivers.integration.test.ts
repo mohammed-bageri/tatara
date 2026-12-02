@@ -44,7 +44,7 @@ describe.skipIf(!S3)("s3Storage on an S3 server", () => {
 		client: new S3Client(
 			s3ClientConfig({
 				provider: "minio",
-				endpoint: S3 ?? "",
+				endpoint: S3 ?? "http://unset.invalid",
 				accessKeyId: "itadmin",
 				secretAccessKey: "itadmin-secret",
 			}),
@@ -123,7 +123,7 @@ describe.skipIf(!S3)("s3Storage on an S3 server", () => {
 });
 
 describe.skipIf(!GCS)("gcsStorage on fake-gcs-server", () => {
-	const client = new GcsClient({ apiEndpoint: GCS ?? "", projectId: "it" });
+	const client = new GcsClient({ apiEndpoint: GCS ?? "http://unset.invalid", projectId: "it" });
 	const store = gcsStorage({ client, bucket: `it-${run}`, createBucket: true });
 
 	it("streams, stats, ranges and pages", async () => {
