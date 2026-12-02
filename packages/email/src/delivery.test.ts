@@ -14,6 +14,7 @@ import {
 	hashVariables,
 	type Mailer,
 	memoryEmailQueueStore,
+	memoryReplayGuard,
 	memorySuppressionStore,
 	missingVariables,
 	substitutePlaceholders,
@@ -24,6 +25,18 @@ import {
 const logger = pino({ level: "silent" });
 
 describe("the suppression list", () => {
+	it("lets a bounce or complaint replace an unsubscribe, never the reverse", async () => {
+		const store = memorySuppressionStore();
+		const list = createSuppressionList(store);
+		await list.suppress({ orgId: "o", address: "a@x", reason: "unsubscribed", sourceJobId: "j1" });
+		await list.suppress({ orgId: "o", address: "a@x", reason: "complained", sourceJobId: "j2" });
+		await list.suppress({ orgId: "o", address: "a@x", reason: "unsubscribed", sourceJobId: "j3" });
+		await list.suppress({ orgId: "o", address: "a@x", reason: "bounced", sourceJobId: "j4" });
+		expect(store.rows).toEqual([
+			{ orgId: "o", hash: emailHash("a@x"), reason: "complained", sourceJobId: "j2" },
+		]);
+	});
+
 	it("keys by a normalised address hash and keeps the first reason", async () => {
 		const store = memorySuppressionStore();
 		const list = createSuppressionList(store);
@@ -244,6 +257,19 @@ describe("the Mailgun webhook", () => {
 		await expect(webhook.handle(body)).rejects.toThrow("db down");
 		expect(replay.del).toHaveBeenCalledWith("email:mailgun-webhook:tok-1");
 		expect(await webhook.handle(body)).toEqual({ status: 200, outcome: "suppressed" });
+	});
+});
+
+describe("memoryReplayGuard", () => {
+	it("refuses a key until its ttl is over or it is deleted", async () => {
+		let t = 0;
+		const guard = memoryReplayGuard(() => t);
+		expect(await guard.add("k", 1, { ttlMs: 100 })).toBe(true);
+		expect(await guard.add("k", 1, { ttlMs: 100 })).toBe(false);
+		t = 100;
+		expect(await guard.add("k", 1, { ttlMs: 100 })).toBe(true);
+		await guard.del("k");
+		expect(await guard.add("k", 1, { ttlMs: 100 })).toBe(true);
 	});
 });
 

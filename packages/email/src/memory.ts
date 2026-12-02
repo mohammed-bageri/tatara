@@ -7,7 +7,11 @@ import type {
 	EmailLogEntry,
 	EmailQueueStore,
 } from "./queue.ts";
-import type { SuppressionReason, SuppressionStore } from "./suppression.ts";
+import {
+	replacesSuppression,
+	type SuppressionReason,
+	type SuppressionStore,
+} from "./suppression.ts";
 
 export function memoryEmailQueueStore(): EmailQueueStore & {
 	jobs: Map<string, EmailJob>;
@@ -114,8 +118,10 @@ export function memorySuppressionStore(): SuppressionStore & {
 			return out;
 		},
 		async add(entry) {
-			if (rows.some((r) => r.orgId === entry.orgId && r.hash === entry.hash)) return;
-			rows.push({ ...entry });
+			const row = rows.find((r) => r.orgId === entry.orgId && r.hash === entry.hash);
+			if (!row) rows.push({ ...entry });
+			else if (replacesSuppression(row.reason, entry.reason))
+				Object.assign(row, { reason: entry.reason, sourceJobId: entry.sourceJobId });
 		},
 	};
 }

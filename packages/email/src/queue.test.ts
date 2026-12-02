@@ -11,6 +11,9 @@ import {
 	type EmailQueueOptions,
 	memoryEmailQueueStore,
 	memorySuppressionStore,
+	messageVariables,
+	renderMessage,
+	runEmailQueue,
 } from "./index.ts";
 
 const logger = pino({ level: "silent" });
@@ -474,5 +477,81 @@ describe("leases", () => {
 		expect(job).toMatchObject({ status: "sent", attempts: 2, lastError: null });
 		expect(w.sends.map((s) => s.worker)).toEqual(["a", "b"]);
 		expect(w.store.sendLog.map((e) => e.status)).toEqual(["sent"]);
+	});
+});
+
+describe("pre-rendered messages", () => {
+	it("send their content, headers, tags and priority, with the unsubscribe link in both parts", async () => {
+		const tokens = createUnsubscribeTokens({ secret: "s3cret" });
+		const { queue, sent } = setup({
+			render: (job, context) => renderMessage(job, context),
+			unsubscribe: {
+				tokens,
+				urls: async (_job, token) => ({
+					page: `https://a/u/${token}`,
+					oneClick: `https://a/u/${token}`,
+				}),
+			},
+		});
+		await queue.enqueue(
+			input({
+				templateKey: "message",
+				unsubscribeLink: true,
+				variables: messageVariables({
+					subject: "Hi",
+					text: "Hello",
+					html: "<html><body><p>Hello</p></body></html>",
+					headers: { "X-Kind": "digest" },
+					tags: ["digest"],
+					priority: true,
+				}),
+			}),
+		);
+		await queue.process();
+		expect(sent[0]).toMatchObject({ subject: "Hi", tags: ["digest"], priority: true });
+		expect(sent[0]?.headers).toMatchObject({
+			"X-Kind": "digest",
+			"List-Unsubscribe-Post": "List-Unsubscribe=One-Click",
+		});
+		expect(sent[0]?.html).toMatch(
+			/<p>Hello<\/p><p[^>]*><a href="https:\/\/a\/u\/[^"]+">Unsubscribe<\/a><\/p><\/body>/,
+		);
+		expect(sent[0]?.text).toMatch(/^Hello\n\nUnsubscribe: https:\/\/a\/u\//);
+	});
+
+	it("leave template jobs to the template renderer", () => {
+		const job = { variables: { name: "Ada" }, language: "en" } as never;
+		expect(renderMessage(job)).toBeNull();
+	});
+});
+
+describe("runEmailQueue", () => {
+	it("processes on an interval and stop waits for the run in progress", async () => {
+		vi.useFakeTimers();
+		try {
+			let finish = () => {};
+			const process = vi.fn(
+				() =>
+					new Promise<{ processed: number; failed: number }>((r) => {
+						finish = () => r({ processed: 1, failed: 0 });
+					}),
+			);
+			const runner = runEmailQueue({ process }, { intervalMs: 1000, logger });
+			await vi.advanceTimersByTimeAsync(2500);
+			// the second tick found the first run still going
+			expect(process).toHaveBeenCalledTimes(1);
+			let stopped = false;
+			const stopping = runner.stop().then(() => {
+				stopped = true;
+			});
+			await vi.advanceTimersByTimeAsync(0);
+			expect(stopped).toBe(false);
+			finish();
+			await stopping;
+			await vi.advanceTimersByTimeAsync(5000);
+			expect(process).toHaveBeenCalledTimes(1);
+		} finally {
+			vi.useRealTimers();
+		}
 	});
 });
