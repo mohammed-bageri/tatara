@@ -17,3 +17,17 @@ Run `pnpm bench` (or `pnpm bench --json`).
 
 Numbers on 2026-10-30: request overhead 0.09–0.11 ms on a laptop and 0.13 ms on GitHub's
 runners; cold boot about 100 ms; `sync` on 100 modules about 70 ms.
+
+## The authz check path
+
+`pnpm bench:authz` measures a permission check served from the shared cache (the local layer
+expired, as on every check after its 1 s) and `addRolesToMembers` for 100 members. Set
+`TATARA_BENCH_REDIS_URL` to use a real Redis; without it the shared cache is in memory.
+
+Numbers on 2026-12-02 (laptop, local Redis), before → after `getMany` and the batch store methods:
+
+| | Before | After |
+|---|---|---|
+| Cache commands per check | 4–5 (2 sequential round trips) | 1 |
+| Check, shared cache in Redis | 241 µs | 87 µs |
+| Check, shared cache in memory | 9.2 µs | 6.4 µs |

@@ -7,7 +7,12 @@ return v`;
 const DEL_IF_EQUALS = `if redis.call("get", KEYS[1]) == ARGV[1] then return redis.call("del", KEYS[1]) else return 0 end`;
 const EXTEND_IF_EQUALS = `if redis.call("get", KEYS[1]) == ARGV[1] then return redis.call("pexpire", KEYS[1], ARGV[2]) else return 0 end`;
 
-type RedisClient = Pick<Redis, "get" | "set" | "getdel" | "del" | "unlink" | "eval" | "scanStream">;
+// mget is optional so a client typed before getMany still fits; without it keys are read one by one
+type RedisClient = Pick<
+	Redis,
+	"get" | "set" | "getdel" | "del" | "unlink" | "eval" | "scanStream"
+> &
+	Partial<Pick<Redis, "mget">>;
 
 /** Redis glob characters in a prefix match literally. */
 const escapeGlob = (text: string) => text.replace(/[*?[\]\\]/g, "\\$&");
@@ -17,6 +22,11 @@ export function redisStore(redis: RedisClient | (() => RedisClient)): CacheStore
 	const client = typeof redis === "function" ? redis : () => redis;
 	return {
 		get: (key) => client().get(key),
+		async getMany(keys) {
+			if (keys.length === 0) return [];
+			const c = client();
+			return c.mget ? c.mget(...keys) : Promise.all(keys.map((key) => c.get(key)));
+		},
 		async set(key, value, ttlMs) {
 			if (ttlMs === undefined) await client().set(key, value);
 			else await client().set(key, value, "PX", ttlMs);

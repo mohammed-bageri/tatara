@@ -28,6 +28,9 @@ export function memoryStore(): CacheStore {
 		async get(key) {
 			return live(key)?.value ?? null;
 		},
+		async getMany(keys) {
+			return keys.map((key) => live(key)?.value ?? null);
+		},
 		async set(key, value, ttlMs) {
 			put(key, value, ttlMs);
 		},

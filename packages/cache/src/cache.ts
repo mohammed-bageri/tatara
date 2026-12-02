@@ -6,6 +6,8 @@ export type { LockResult };
 /** `lock` is `@tatara/core`'s `Lock`: anything that takes a lock takes a cache. */
 export interface Cache extends Lock {
 	get<T>(key: string): Promise<T | null>;
+	/** the values of `keys` in order, null where absent; one round trip on Redis and Postgres */
+	getMany<T>(keys: string[]): Promise<(T | null)[]>;
 	set<T>(key: string, value: T, options?: { ttlMs?: number }): Promise<void>;
 	/** sets only when absent, e.g. a single-use ticket; true when this call set it */
 	add<T>(key: string, value: T, options?: { ttlMs?: number }): Promise<boolean>;
@@ -79,6 +81,14 @@ export function createCache(store: CacheStore, options: CacheOptions = {}): Cach
 	const cache: Cache = {
 		async get(key) {
 			return parse(await store.get(k(key)));
+		},
+		async getMany<T>(keys: string[]): Promise<(T | null)[]> {
+			if (keys.length === 0) return [];
+			const full = keys.map(k);
+			const raw = store.getMany
+				? await store.getMany(full)
+				: await Promise.all(full.map((key) => store.get(key)));
+			return raw.map((value) => parse<T>(value ?? null));
 		},
 		async set(key, value, opts) {
 			supersede(k(key));

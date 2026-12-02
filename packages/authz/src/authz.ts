@@ -1,5 +1,4 @@
 import { OrgRequiredError, type Principal } from "@tatara/auth";
-import type { Cache } from "@tatara/cache";
 import {
 	BusinessRuleError,
 	ConflictError,
@@ -9,7 +8,11 @@ import {
 } from "@tatara/http";
 import type { Env, MiddlewareHandler } from "hono";
 import { createMiddleware } from "hono/factory";
-import { createPermissionCache, type PermissionCacheOptions } from "./cache.ts";
+import {
+	createPermissionCache,
+	type PermissionCacheOptions,
+	type PermissionSharedCache,
+} from "./cache.ts";
 import { assertGrantValid, type Catalog, InvalidGrantError, META_RESOURCES } from "./catalog.ts";
 import {
 	type AuditChangeType,
@@ -59,7 +62,7 @@ export interface AuthzOptions {
 	 * process is seen by all others. Without it, each process has its own cache (multi-replica
 	 * deployments may see up to `cacheTtlMs` of stale permissions after a revocation).
 	 */
-	sharedCache?: Cache;
+	sharedCache?: PermissionSharedCache;
 	/**
 	 * TTL for the local in-memory layer when `sharedCache` is set (default 1 s). Ignored without
 	 * a shared cache.

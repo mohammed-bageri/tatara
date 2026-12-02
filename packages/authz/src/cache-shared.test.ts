@@ -1,5 +1,5 @@
 import { createCache, memoryStore } from "@tatara/cache";
-import { beforeEach, describe, expect, it } from "vitest";
+import { beforeEach, describe, expect, it, vi } from "vitest";
 import { createPermissionCache } from "./cache.ts";
 import type { EffectivePermissions } from "./types.ts";
 
@@ -178,6 +178,9 @@ describe("createPermissionCache with shared cache", () => {
 				get: async () => {
 					throw new Error("redis down");
 				},
+				getMany: async () => {
+					throw new Error("redis down");
+				},
 				set: async () => {
 					throw new Error("redis down");
 				},
@@ -245,5 +248,42 @@ describe("createPermissionCache with shared cache", () => {
 				{ kind: "all" },
 			]);
 		}
+	});
+
+	it("reads the counters and the cached set in one round trip per check", async () => {
+		const store = memoryStore();
+		const getMany = vi.spyOn(store, "getMany");
+		const get = vi.spyOn(store, "get");
+		const cache = createPermissionCache(30_000, {
+			sharedCache: createCache(store, { prefix: "rt" }),
+			localTtlMs: 1,
+		});
+		await cache.set("org1", "user1", ["viewer"], sample);
+		getMany.mockClear();
+		await wait(5);
+		expect((await cache.get("org1", "user1", ["viewer"])).value).toEqual(sample);
+		expect(getMany).toHaveBeenCalledTimes(1);
+		expect(get).not.toHaveBeenCalled();
+	});
+
+	it("ignores a cached set computed under older counters", async () => {
+		const cache = createPermissionCache(30_000, { sharedCache, localTtlMs: 1 });
+		const before = await cache.get("org1", "user1", ["viewer"]);
+		await cache.invalidateMember("user1", "org1");
+		// a check that started before the revoke stores what it read under the old version
+		await cache.set("org1", "user1", ["viewer"], sample, before.version);
+		await wait(5);
+		expect((await cache.get("org1", "user1", ["viewer"])).value).toBeUndefined();
+	});
+
+	it("works with a shared cache that has no getMany", async () => {
+		const { getMany: _, ...older } = createCache(memoryStore(), { prefix: "old" });
+		const writer = createPermissionCache(30_000, { sharedCache: older, localTtlMs: 1 });
+		const reader = createPermissionCache(30_000, { sharedCache: older, localTtlMs: 1 });
+		await writer.set("org1", "user1", ["viewer"], sample);
+		await wait(5);
+		expect((await reader.get("org1", "user1", ["viewer"])).value).toEqual(sample);
+		await writer.invalidateMember("user1", "org1");
+		expect((await reader.get("org1", "user1", ["viewer"])).value).toBeUndefined();
 	});
 });
