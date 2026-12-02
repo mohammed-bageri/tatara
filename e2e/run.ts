@@ -331,12 +331,18 @@ async function smoke(s: Scenario, dir: string, logDir: string): Promise<string[]
 		}
 
 		if (s.addons.includes("audit") && s.addons.includes("authz") && crudToken) {
-			// granting admin above went through authz, which copies each change into the audit log
+			// authz copies each change into the audit log
+			const role = await fetch(`${base}/api/authorization/roles`, {
+				method: "POST",
+				headers: auth(crudToken),
+				body: JSON.stringify({ key: "e2e-audited", name: "Audited", grants: [] }),
+			});
+			expect(role.status === 201, `create role: ${role.status}`);
 			const log = await json(
-				await fetch(`${base}/api/audit?action=authz.*&limit=20`, { headers: auth(crudToken) }),
+				await fetch(`${base}/api/audit?action=authz.role_*&limit=20`, { headers: auth(crudToken) }),
 			);
 			const actions = ((log.data as { action: string }[] | undefined) ?? []).map((e) => e.action);
-			expect(actions.includes("authz.member_role_assigned"), `audit log: ${JSON.stringify(log)}`);
+			expect(actions.includes("authz.role_created"), `audit log: ${JSON.stringify(log)}`);
 			if (crudToken !== user) {
 				const denied = (await fetch(`${base}/api/audit`, { headers: auth(user) })).status;
 				expect(denied === 403, `a plain user read the audit log: ${denied}`);
