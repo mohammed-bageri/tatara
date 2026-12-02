@@ -15,6 +15,7 @@ import { hashFiles } from "../project/hashes.ts";
 import { type Baseline, compareVersions, createBaseline } from "../upgrade/baseline.ts";
 import { CODEMODS, type Codemod } from "../upgrade/codemods.ts";
 import { createContext, type UpgradeContext, type UpgradeReport } from "../upgrade/context.ts";
+import { currentPath } from "../upgrade/moves.ts";
 import { sync } from "./sync.ts";
 
 export interface UpgradeOptions {
@@ -183,7 +184,16 @@ export function printUpgrade(
 	}
 	log(pc.bold(`tatara upgrade ${from} → ${to}`));
 	for (const id of report.ran) log(`  ran ${id}`);
-	for (const path of report.removed) log(pc.dim(`  removed ${path} (now provided by a package)`));
+	for (const path of report.removed) {
+		const to = currentPath(path);
+		log(
+			pc.dim(
+				to !== path && report.written.includes(to)
+					? `  moved ${path} to ${to}`
+					: `  removed ${path} (now provided by a package)`,
+			),
+		);
+	}
 	if (report.kept.length > 0) {
 		log(
 			pc.yellow(
