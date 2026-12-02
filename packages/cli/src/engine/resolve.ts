@@ -57,6 +57,11 @@ export function validateOptions(input: AppOptions): AppOptions {
 		if ((addon === "authz" || addon === "entitlements" || addon === "notifications") && !hasDb) {
 			throw new OptionsError(`The ${addon} add-on needs a database.`);
 		}
+		if (addon === "api-keys" && !options.addons.includes("authz")) {
+			throw new OptionsError(
+				"The api-keys add-on needs the authz add-on (its scopes are permissions).",
+			);
+		}
 		if (addon === "events" && (options.database !== "postgres" || options.orm !== "drizzle")) {
 			throw new OptionsError("The events add-on needs Postgres with Drizzle.");
 		}

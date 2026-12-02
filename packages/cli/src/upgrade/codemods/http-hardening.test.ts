@@ -16,7 +16,10 @@ const OLD: Record<string, string> = {
 	[HTTP]: "export const old = 1;\n",
 };
 
-function app(overrides: Record<string, string> = {}): Project {
+function app(
+	overrides: Record<string, string> = {},
+	generated: Record<string, string> = {},
+): Project {
 	const root = mkdtempSync(join(tmpdir(), "tatara-http-hardening-"));
 	const files: Record<string, string> = {
 		...OLD,
@@ -32,7 +35,9 @@ function app(overrides: Record<string, string> = {}): Project {
 			packageManager: "pnpm",
 			generated: {
 				cli: "0.24.0",
-				files: Object.fromEntries(Object.entries(OLD).map(([p, t]) => [p, hashContent(t)])),
+				files: Object.fromEntries(
+					Object.entries({ ...OLD, ...generated }).map(([p, t]) => [p, hashContent(t)]),
+				),
 			},
 		}),
 		...overrides,
@@ -80,6 +85,22 @@ describe("0.25.0 http-hardening codemod", () => {
 		expect(notes).toContain(`${SCHEMA} is customised`);
 		expect(notes).toContain(`${HTTP} is customised`);
 		expect(notes).toContain("DELETE FROM members");
+	});
+
+	it("keeps an unchanged rate-limit.ts while a customised http.ts has no trustProxy", async () => {
+		const RATE = "src/core/http/rate-limit.ts";
+		const oldRate = "export const limitRequests = () => 'trustedHops';\n";
+		const project = app({ [HTTP]: "// mine\n", [RATE]: oldRate }, { [RATE]: oldRate });
+		const report = await run(project);
+		expect(read(project, RATE)).toBe(oldRate);
+		expect(report.notes.join("\n")).toContain(`${RATE} was kept because ${HTTP}`);
+
+		const trusting = app(
+			{ [HTTP]: "createApp({ trustProxy: {} });\n", [RATE]: oldRate },
+			{ [RATE]: oldRate },
+		);
+		await run(trusting);
+		expect(read(trusting, RATE)).toContain("clientIp(c)");
 	});
 
 	it("is idempotent", async () => {

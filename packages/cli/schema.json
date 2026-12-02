@@ -47,6 +47,7 @@
 			"items": {
 				"enum": [
 					"authz",
+					"api-keys",
 					"entitlements",
 					"jobs",
 					"events",

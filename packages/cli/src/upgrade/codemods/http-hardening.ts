@@ -3,12 +3,14 @@ import type { Codemod } from "../codemods.ts";
 /** Files this release adds; written when the app has none at that path (and the app's features render it). */
 const ADDED = ["src/core/http/redact.ts", "src/core/http/idempotency.ts"];
 
+const HTTP = "src/apps/http.ts";
+const RATE_LIMIT = "src/core/http/rate-limit.ts";
+
 /** Generated files that change; regenerated only when the app never changed them. */
 const CHANGED: Record<string, string> = {
-	"src/apps/http.ts":
+	[HTTP]:
 		"createApp takes `trustProxy: { trustedHops: env.TRUSTED_PROXY_HOPS, trustedHeader: env.TRUSTED_PROXY_HEADER }` and `redactPath` (from #core/http/redact), then `app.use(requireOriginSecret({ secret: env.ORIGIN_SECRET }))`; better-auth gets `clientIp(c)`",
-	"src/core/http/rate-limit.ts":
-		"the default key is `clientIp(c)` (it follows createApp's trustProxy)",
+	[RATE_LIMIT]: "the default key is `clientIp(c)` (it follows createApp's trustProxy)",
 	"src/apps/instrument.ts": "startTelemetry takes `redactPath` from #core/http/redact",
 	"src/core/config/env.ts":
 		"add TRUSTED_PROXY_HEADER and ORIGIN_SECRET (both optional) as a new app has them",
@@ -47,11 +49,26 @@ export const httpHardening: Codemod = {
 			const text = await ctx.read(path).catch(() => undefined);
 			if (text === undefined) await ctx.write(path, next);
 		}
+		// CHANGED lists http.ts first: rate-limit.ts's clientIp(c) is only right once http.ts sets trustProxy
+		let trustsProxies = false;
 		for (const [path, what] of Object.entries(CHANGED)) {
 			const text = await ctx.read(path).catch(() => undefined);
-			if (text === undefined || text === (await ctx.renderCurrent(path))) continue;
-			if (await ctx.baseline.isUnchanged(path, text)) await ctx.regenerate(path);
-			else manual.push(`${path} is customised and was kept: ${what}`);
+			const current = await ctx.renderCurrent(path);
+			if (path === HTTP) trustsProxies = text === undefined || text === current;
+			if (text === undefined || text === current) continue;
+			if (path === RATE_LIMIT && !trustsProxies) {
+				manual.push(
+					`${RATE_LIMIT} was kept because ${HTTP} doesn't pass trustProxy to createApp yet: add trustProxy there first, then key rate limits on clientIp(c); until then they keep their own trustedHops`,
+				);
+				continue;
+			}
+			if (await ctx.baseline.isUnchanged(path, text)) {
+				await ctx.regenerate(path);
+				if (path === HTTP) trustsProxies = true;
+			} else {
+				if (path === HTTP) trustsProxies = text.includes("trustProxy");
+				manual.push(`${path} is customised and was kept: ${what}`);
+			}
 		}
 		let schemas = false;
 		for (const path of AUTH_SCHEMAS) {

@@ -1,6 +1,7 @@
 import {
 	admin,
 	ai,
+	apiKeys,
 	authz,
 	cache,
 	email,
@@ -58,6 +59,7 @@ export const FEATURES: Record<string, Feature> = Object.fromEntries(
 		i18n,
 		ai,
 		entitlements,
+		apiKeys,
 		// last: its start scripts replace the others'
 		observability,
 	].map((f) => [f.id, f]),
