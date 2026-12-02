@@ -88,7 +88,8 @@ export interface EmailQueueStore {
 	insert(job: NewEmailJob, executor?: unknown): Promise<string | null>;
 	/**
 	 * Atomically takes up to `limit` jobs, sets them "processing" with `claimedUntil = leaseUntil`
-	 * and returns them as updated; two workers never get the same job (SKIP LOCKED). It takes
+	 * and returns them as updated; two workers never get the same job (SKIP LOCKED, or a
+	 * conditional update per job). It takes
 	 * pending jobs due by `now` (scheduledFor and nextAttemptAt), and "processing" jobs whose
 	 * `claimedUntil` is before `now` (their worker died): for those it adds 1 to `attempts`, the
 	 * attempt that crashed.
@@ -145,6 +146,12 @@ export interface QueuedContent {
 	subject: string;
 	html?: string;
 	text?: string;
+	/** extra MIME headers; the unsubscribe headers win over these */
+	headers?: Record<string, string>;
+	/** Mailgun `o:tag` */
+	tags?: string[];
+	/** see `EmailMessage.priority` */
+	priority?: boolean;
 }
 
 export interface EmailQueueOptions {
@@ -319,7 +326,9 @@ export function createEmailQueue(options: EmailQueueOptions) {
 				...(content.html ? { html: content.html } : {}),
 				...(text ? { text } : {}),
 				...(job.replyTo ? { replyTo: job.replyTo } : {}),
-				...(headers ? { headers } : {}),
+				...(content.headers || headers ? { headers: { ...content.headers, ...headers } } : {}),
+				...(content.tags?.length ? { tags: content.tags } : {}),
+				...(content.priority ? { priority: true } : {}),
 				variables: { [jobIdVariable]: job.id },
 			});
 		} catch (error) {
@@ -493,6 +502,33 @@ export function createEmailQueue(options: EmailQueueOptions) {
 }
 
 export type EmailQueue = ReturnType<typeof createEmailQueue>;
+
+/**
+ * Runs `queue.process()` every `intervalMs` (default 30 s) until `stop()`, which waits for the run
+ * in progress: for processes without a scheduler. Several replicas may run it; claims keep them apart.
+ */
+export function runEmailQueue(
+	queue: Pick<EmailQueue, "process">,
+	options: { intervalMs?: number; logger: CoreLogger },
+): { stop(): Promise<void> } {
+	let current: Promise<unknown> | undefined;
+	const tick = () => {
+		current ??= queue
+			.process()
+			.catch((err) => options.logger.error({ err }, "email queue run failed"))
+			.finally(() => {
+				current = undefined;
+			});
+	};
+	const timer = setInterval(tick, options.intervalMs ?? 30_000);
+	timer.unref();
+	return {
+		async stop() {
+			clearInterval(timer);
+			await current;
+		},
+	};
+}
 
 /** A `render` for `defineEmail` templates: the job's template key is the email's name. */
 export function definitionRenderer(

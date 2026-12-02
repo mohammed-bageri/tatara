@@ -10,3 +10,4 @@ startServer(app, {
 	logger,
 	// tatara:slot server-options
 });
+// tatara:slot start

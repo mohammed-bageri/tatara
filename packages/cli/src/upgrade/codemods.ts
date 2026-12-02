@@ -7,6 +7,7 @@ import { authzStores } from "./codemods/authz-stores.ts";
 import { corePackage } from "./codemods/core-package.ts";
 import { dbTesting } from "./codemods/db-testing.ts";
 import { deployLedger } from "./codemods/deploy-ledger.ts";
+import { emailDelivery } from "./codemods/email-delivery.ts";
 import { emailV2 } from "./codemods/email-v2.ts";
 import { errorOptions } from "./codemods/error-options.ts";
 import { frameworkTests } from "./codemods/framework-tests.ts";
@@ -55,5 +56,6 @@ export const CODEMODS: readonly Codemod[] = [
 	errorOptions,
 	migrationStatus,
 	schemaUrlCodemod,
+	emailDelivery,
 	notificationRoutesFactory,
 ];
