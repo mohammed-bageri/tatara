@@ -68,6 +68,20 @@ function combinations(): AppOptions[] {
 						packageManager: pm,
 					});
 				}
+				for (const addons of [
+					["audit", "delete-guards"],
+					["audit", "authz"],
+				] as Addon[][]) {
+					out.push({
+						name: "app",
+						orm,
+						database,
+						auth: "better-auth",
+						authMethods: ["password", "orgs"],
+						addons,
+						packageManager: pm,
+					});
+				}
 			}
 		}
 	}
@@ -161,6 +175,46 @@ describe("renderApp", () => {
 		expect(prisma.has("src/modules/entitlements/routes/entitlements-admin.routes.ts")).toBe(true);
 		const without = JSON.parse((await render("drizzle", [])).get("tatara.json") ?? "{}") as object;
 		expect(without).not.toHaveProperty("registries");
+	});
+
+	it("declares the audit and delete-guard registries and wires authz into the audit log", async () => {
+		const render = (orm: "drizzle" | "prisma", database: "postgres" | "mysql", addons: Addon[]) =>
+			renderApp(
+				validateOptions({
+					name: "app",
+					orm,
+					database,
+					auth: "better-auth",
+					authMethods: ["password"],
+					addons,
+					packageManager: "pnpm",
+				}),
+			);
+		const drizzle = await render("drizzle", "mysql", ["audit", "delete-guards", "authz"]);
+		const config = JSON.parse(drizzle.get("tatara.json") ?? "{}") as { registries?: unknown };
+		expect(config.registries).toEqual([
+			{ name: "auditActions", glob: "src/{modules,core}/*/audit/index.ts" },
+			{
+				name: "deleteGuards",
+				glob: "src/{modules,core}/*/delete-guards/*.ts",
+				export: "guard",
+				type: { import: "#core/delete-guards/index", name: "AppDeleteGuard" },
+				unique: "name",
+			},
+		]);
+		expect(drizzle.get("src/core/audit/db/audit.schema.ts")).toContain("mysqlTable");
+		expect(drizzle.get("src/core/audit/index.ts")).toContain('singleTenant: "default"');
+		expect(drizzle.get("src/modules/authz/services/authz.ts")).toContain(
+			"onAudit: (change) => audit(fromAuthzChange(change)),",
+		);
+		expect(drizzle.has("src/modules/audit/routes/audit.routes.ts")).toBe(true);
+		expect(drizzle.has("src/core/delete-guards/index.ts")).toBe(true);
+		const prisma = await render("prisma", "postgres", ["audit"]);
+		expect(prisma.get("src/core/audit/index.ts")).toContain("prismaAuditStore(db)");
+		expect(prisma.has("prisma/models/audit.prisma")).toBe(true);
+		// without authz there is no permission to guard the routes with
+		expect(prisma.has("src/modules/audit/routes/audit.routes.ts")).toBe(false);
+		expect(prisma.has("src/modules/authz/audit/index.ts")).toBe(false);
 	});
 
 	it("produces the expected file set for a minimal app", async () => {

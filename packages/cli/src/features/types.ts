@@ -7,6 +7,8 @@ export type AuthMethod = "email-otp" | "phone-otp" | "password" | "keycloak" | "
 export type Addon =
 	| "authz"
 	| "entitlements"
+	| "audit"
+	| "delete-guards"
 	| "jobs"
 	| "temporal"
 	| "events"

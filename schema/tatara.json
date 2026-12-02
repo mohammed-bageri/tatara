@@ -48,6 +48,8 @@
 				"enum": [
 					"authz",
 					"entitlements",
+					"audit",
+					"delete-guards",
 					"jobs",
 					"events",
 					"cache",

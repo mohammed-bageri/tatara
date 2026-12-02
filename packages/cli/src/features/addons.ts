@@ -1359,3 +1359,94 @@ export const entitlements: Feature = {
 		{ file: "AGENTS.md", slot: "sections", content: ENTITLEMENTS_AGENTS },
 	],
 };
+
+const AUDIT_AGENTS = `## Audit log
+
+- Who did what in an org, append-only. Each module declares its actions in \`audit/index.ts\`
+  (\`defineAuditActions\` from \`@tatara/audit\`, names \`<module>.<past tense>\`); \`tatara sync\` lists them
+  in \`src/generated/auditActions.ts\` (tatara.json \`registries\`), and an action outside them throws.
+- Record inside the change's transaction so both commit or neither:
+  \`await audit(tx, { orgId, actor: principal, action: "projects.deleted", target: { kind: "project", id } })\`
+  from \`#core/audit/index\`. \`actor\` is the request's principal, \`{ kind, id }\`, or null for the system.
+  Never put secrets or whole records in \`meta\`. Pass \`dedupeKey\` (e.g. the event id) from retried code.
+- Read with \`auditLog.list(orgId, { actorId, actions: ["projects.*"], targetKind, targetId, from, to, cursor })\`.
+- \`audit:purge\` removes entries older than the retention period (\`retentionDays\`, 365); schedule it.
+`;
+
+const AUDIT_AUTHZ_AGENTS = `- \`GET /api/audit\` (and \`/api/audit/actions\`) needs \`audit_log:read\`, which only built-in roles
+  (admin) grant. authz copies every role, member and overlay change into the log as \`authz.*\`.
+`;
+
+export const audit: Feature = {
+	id: "audit",
+	kind: "addon",
+	label: "Audit log",
+	dependencies: ["@tatara/audit"],
+	registries: [{ name: "auditActions", glob: "src/{modules,core}/*/audit/index.ts" }],
+	slots: [
+		{
+			// without organizations the app has one tenant
+			file: "src/core/audit/index.ts",
+			slot: "options",
+			unless: ["auth-orgs"],
+			content: 'singleTenant: "default",',
+		},
+		{
+			file: "src/modules/audit/routes/audit.routes.ts",
+			slot: "route-options",
+			when: ["auth-orgs"],
+			content: "use: [requireOrg()],",
+		},
+		{
+			file: "src/modules/audit/routes/audit.routes.ts",
+			slot: "imports",
+			when: ["auth-orgs"],
+			content: 'import { requireOrg } from "#modules/users/services/auth";',
+		},
+		{
+			// authz keeps its own log too; this copies each change into the app's
+			file: "src/modules/authz/services/authz.ts",
+			slot: "options",
+			when: ["authz"],
+			content: "onAudit: (change) => audit(fromAuthzChange(change)),",
+		},
+		{
+			file: "src/modules/authz/services/authz.ts",
+			slot: "imports",
+			when: ["authz"],
+			content:
+				'import { fromAuthzChange } from "@tatara/audit";\nimport { audit } from "#core/audit/index";',
+		},
+		{ file: "AGENTS.md", slot: "sections", content: AUDIT_AGENTS },
+		{ file: "AGENTS.md", slot: "sections", when: ["authz"], content: AUDIT_AUTHZ_AGENTS },
+	],
+};
+
+const DELETE_GUARDS_AGENTS = `## Delete guards
+
+- A module that keeps history another module's delete would cascade away vetoes it, without that
+  module importing it: \`tatara make delete-guard <resource> --module <module>\` writes
+  \`delete-guards/<resource>.ts\` exporting \`guard\` (\`defineDeleteGuard\` from \`#core/delete-guards/index\`);
+  \`tatara sync\` lists every guard in \`src/generated/deleteGuards.ts\` (tatara.json \`registries\`).
+- A guard returns null to allow, or a stable code \`<module>.<reason>\` (or \`{ code, message }\`, or a list).
+- The deleting service calls \`await assertDeletable("<resource>", ids, { executor: tx, orgId })\` inside
+  its delete transaction, before deleting: a 409 \`DELETE_BLOCKED\` lists every refusal. Resources from
+  \`tatara make resource\` already do. In tests, \`setDeleteGuardsForTesting([...])\` replaces the list.
+`;
+
+export const deleteGuards: Feature = {
+	id: "delete-guards",
+	kind: "addon",
+	label: "Delete guards (modules veto deletes)",
+	dependencies: ["@tatara/delete-guards"],
+	registries: [
+		{
+			name: "deleteGuards",
+			glob: "src/{modules,core}/*/delete-guards/*.ts",
+			export: "guard",
+			type: { import: "#core/delete-guards/index", name: "AppDeleteGuard" },
+			unique: "name",
+		},
+	],
+	slots: [{ file: "AGENTS.md", slot: "sections", content: DELETE_GUARDS_AGENTS }],
+};

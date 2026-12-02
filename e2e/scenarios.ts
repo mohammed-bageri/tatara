@@ -7,6 +7,8 @@ export interface Scenario {
 	addons: (
 		| "authz"
 		| "entitlements"
+		| "audit"
+		| "delete-guards"
 		| "jobs"
 		| "temporal"
 		| "events"
@@ -209,6 +211,24 @@ export const SCENARIOS: Scenario[] = [
 		auth: "better-auth",
 		authMethods: ["password", "orgs"],
 		addons: ["authz", "admin", "entitlements"],
+		pm: "pnpm",
+	}),
+	// audit log with authz's changes copied in, delete guards, organizations
+	scenario("dz-pg-audit", {
+		orm: "drizzle",
+		database: "postgres",
+		auth: "better-auth",
+		authMethods: ["password", "orgs"],
+		addons: ["authz", "audit", "delete-guards"],
+		pm: "pnpm",
+	}),
+	// one tenant: the Prisma store on MySQL
+	scenario("pr-my-audit", {
+		orm: "prisma",
+		database: "mysql",
+		auth: "better-auth",
+		authMethods: ["password"],
+		addons: ["authz", "audit", "delete-guards"],
 		pm: "pnpm",
 	}),
 	// Keycloak tokens next to password sign-in, with organizations recorded from the token

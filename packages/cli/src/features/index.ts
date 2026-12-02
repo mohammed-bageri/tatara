@@ -1,8 +1,10 @@
 import {
 	admin,
 	ai,
+	audit,
 	authz,
 	cache,
+	deleteGuards,
 	email,
 	entitlements,
 	events,
@@ -58,6 +60,8 @@ export const FEATURES: Record<string, Feature> = Object.fromEntries(
 		i18n,
 		ai,
 		entitlements,
+		audit,
+		deleteGuards,
 		// last: its start scripts replace the others'
 		observability,
 	].map((f) => [f.id, f]),
