@@ -245,6 +245,88 @@ describe.skipIf(!DATABASE_URL)("the postgres driver as an outbox", { timeout: 30
 	});
 });
 
+describe.skipIf(!DATABASE_URL)("the postgres driver's notifications", { timeout: 30_000 }, () => {
+	async function listening(options: { pollMs?: number; idlePollMs?: number } = {}) {
+		const c = consumers();
+		const driver = postgresDriver({ db: pgPool(), pollMs: 60_000, idlePollMs: 60_000, ...options });
+		const stop = await startWorker({ driver, consumers: c.list, concurrency: 2, logger });
+		onTestFinished(stop);
+		// the first poll has run and the listener is up
+		await wait(300);
+		return { c, driver, jobs: createJobs({ driver, consumers: c.list }) };
+	}
+
+	it("wakes an idle worker when a job is sent, not at the next poll", async () => {
+		const { c, jobs } = await listening();
+		const sent = Date.now();
+		await jobs.enqueue("notes.created", { noteId: "woken" });
+		await until(() => c.seen.length === 1, 5000);
+		expect(Date.now() - sent).toBeLessThan(2000);
+	});
+
+	it("wakes it when the sending transaction commits", async () => {
+		const { c, jobs } = await listening();
+		const client = await pgPool().connect();
+		try {
+			await client.query("begin");
+			await jobs.enqueue("notes.created", { noteId: "in-tx" }, { executor: client });
+			await wait(300);
+			expect(c.seen).toEqual([]);
+			await client.query("commit");
+		} finally {
+			client.release();
+		}
+		await until(() => c.seen.length === 1, 5000);
+	});
+
+	it("sleeps only until the next delayed job is due", async () => {
+		const { c, jobs } = await listening();
+		const sent = Date.now();
+		await jobs.enqueue("notes.created", { noteId: "later" }, { delayMs: 500 });
+		await until(() => c.seen.length === 1, 5000);
+		expect(Date.now() - sent).toBeGreaterThanOrEqual(490);
+		expect(Date.now() - sent).toBeLessThan(3000);
+	});
+
+	it("polls without a pool to listen on", async () => {
+		const c = consumers();
+		const query = pgPool().query.bind(pgPool());
+		const driver = postgresDriver({ db: { query }, pollMs: 50, idlePollMs: 60_000 });
+		const stop = await startWorker({ driver, consumers: c.list, concurrency: 2, logger });
+		onTestFinished(stop);
+		await createJobs({ driver, consumers: c.list }).enqueue("notes.created", { noteId: "polled" });
+		await until(() => c.seen.length === 1, 5000);
+	});
+});
+
+describe.skipIf(!DATABASE_URL)(
+	"the postgres driver's dead-job retention",
+	{ timeout: 30_000 },
+	() => {
+		it("purges dead jobs past the retention and keeps the rest", async () => {
+			const driver = postgresDriver({ db: pgPool(), deadRetentionMs: 24 * 60 * 60 * 1000 });
+			await driver.purge();
+			const ids = { old: randomUUID(), recent: randomUUID(), live: randomUUID() };
+			const insert = (id: string, deadAt: string | null) =>
+				pgPool().query(
+					`insert into tatara.jobs (id, topic, data, attempt, max_attempts, enqueued_at, run_at, dead_at)
+				 values ($1, 'gone.topic', '{}', 3, 3, now(), now() + interval '1 day', ${deadAt ?? "null"})`,
+					[id],
+				);
+			await insert(ids.old, "now() - interval '2 days'");
+			await insert(ids.recent, "now() - interval '1 hour'");
+			await insert(ids.live, null);
+			expect(await driver.purge()).toBe(1);
+			const { rows } = await pgPool().query("select id from tatara.jobs where id = any($1)", [
+				Object.values(ids),
+			]);
+			expect(rows.map((r) => r.id).sort()).toEqual([ids.recent, ids.live].sort());
+			await pgPool().query("delete from tatara.jobs where id = any($1)", [Object.values(ids)]);
+			expect(await postgresDriver({ db: pgPool(), deadRetentionMs: null }).purge()).toBe(0);
+		});
+	},
+);
+
 describe.skipIf(!DATABASE_URL)("the postgres driver under a slow job", { timeout: 30_000 }, () => {
 	it("keeps a job that outlives its visibility timeout to one run", async () => {
 		const runs: number[] = [];
@@ -454,6 +536,32 @@ describe.skipIf(!REDIS_URL)("withLock on Redis", () => {
 });
 
 describe("createJobs", () => {
+	it("enqueues many jobs in one send, validated first", async () => {
+		const c = consumers();
+		const sends: number[] = [];
+		const driver: JobDriver = {
+			name: "recording",
+			async send(jobs) {
+				sends.push(jobs.length);
+			},
+			async consume() {
+				return async () => {};
+			},
+		};
+		const jobs = createJobs({ driver, consumers: c.list });
+		const ids = await jobs.enqueueMany("notes.created", [{ noteId: "a" }, { noteId: "b" }], {
+			orgId: "o1",
+		});
+		expect(ids).toHaveLength(2);
+		expect(new Set(ids).size).toBe(2);
+		expect(sends).toEqual([2]);
+		await expect(
+			jobs.enqueueMany("notes.created", [{ noteId: "ok" }, { noteId: 1 } as never]),
+		).rejects.toThrow();
+		expect(sends).toEqual([2]);
+		expect(await jobs.enqueueMany("notes.created", [])).toEqual([]);
+	});
+
 	it("rejects a payload or topic its consumers would, before storing anything", async () => {
 		const c = consumers();
 		const driver = inlineDriver({ consumers: c.list, logger });
