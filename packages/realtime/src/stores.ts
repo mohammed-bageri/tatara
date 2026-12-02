@@ -66,11 +66,20 @@ export function memoryPresence(): PresenceStore {
 	};
 }
 
-export function memoryReplay(): ReplayStore {
+/** In this process; a room's buffer goes once its ttl passes, so only recently published rooms stay. */
+export function memoryReplay(): ReplayStore & { rooms(): number } {
 	const rooms = new Map<string, { envelopes: RealtimeEnvelope[]; expiresAt: number }>();
+	let sweptAt = Date.now();
+	const sweep = (now: number, ttlMs: number) => {
+		// at most once per ttl (and per minute): each sweep is a pass over every room
+		if (now - sweptAt < Math.min(ttlMs, 60_000)) return;
+		sweptAt = now;
+		for (const [room, buffer] of rooms) if (buffer.expiresAt <= now) rooms.delete(room);
+	};
 	return {
 		async append(room, envelope, size, ttlMs) {
 			const now = Date.now();
+			sweep(now, ttlMs);
 			const buffer = rooms.get(room);
 			const envelopes = buffer && buffer.expiresAt > now ? buffer.envelopes : [];
 			envelopes.push(envelope);
@@ -79,9 +88,11 @@ export function memoryReplay(): ReplayStore {
 		},
 		async since(room, id) {
 			const buffer = rooms.get(room);
+			if (buffer && buffer.expiresAt <= Date.now()) rooms.delete(room);
 			const envelopes = buffer && buffer.expiresAt > Date.now() ? [...buffer.envelopes] : [];
 			return after(envelopes, id);
 		},
+		rooms: () => rooms.size,
 	};
 }
 

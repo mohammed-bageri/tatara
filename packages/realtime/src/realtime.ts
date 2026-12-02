@@ -151,6 +151,8 @@ interface Session {
 	joined: Map<string, string>;
 	/** set on "disconnecting": its rooms are being left because it is closing */
 	closing: boolean;
+	/** bumped when a recheck starts: a subscribe authorized across one authorizes again */
+	generation: number;
 }
 
 /**
@@ -404,8 +406,12 @@ export function createRealtime(options: RealtimeOptions) {
 	 */
 	async function recheckLocal(scope: RecheckScope): Promise<number> {
 		let left = 0;
-		for (const session of [...sessions.values()]) {
-			if (session.closing || !inScope(session.who, scope)) continue;
+		const targets = [...sessions.values()].filter(
+			(session) => !session.closing && inScope(session.who, scope),
+		);
+		// before any await: a subscribe already past its check sees the bump and checks again
+		for (const session of targets) session.generation++;
+		for (const session of targets) {
 			for (const [name, room] of [...session.joined]) {
 				const decision = await authorizeSubscribe(session.who, name);
 				if (decision.ok || session.closing || session.joined.get(name) !== room) continue;
@@ -620,7 +626,7 @@ export function createRealtime(options: RealtimeOptions) {
 			socketsByUser.set(key, open);
 			metrics.opened();
 			const joined = new Map<string, string>();
-			const session: Session = { socket, who, joined, closing: false };
+			const session: Session = { socket, who, joined, closing: false, generation: 0 };
 			sessions.set(socket.id, session);
 			socket.on("disconnecting", () => {
 				session.closing = true;
@@ -662,9 +668,15 @@ export function createRealtime(options: RealtimeOptions) {
 					if (joined.size + pending >= maxSubscriptions)
 						return reply({ ok: false, channel: name, code: "TOO_MANY_SUBSCRIPTIONS" });
 					pending++;
-					let decision: Decision;
+					let decision: Decision = { ok: false, code: "FORBIDDEN" };
 					try {
-						decision = await authorizeSubscribe(who, name);
+						// a recheck that ran meanwhile may have been for this very access: decide again
+						for (let tries = 0; tries < 3; tries++) {
+							const generation = session.generation;
+							decision = await authorizeSubscribe(who, name);
+							if (generation === session.generation) break;
+							decision = { ok: false, code: "FORBIDDEN" };
+						}
 					} finally {
 						pending--;
 					}
