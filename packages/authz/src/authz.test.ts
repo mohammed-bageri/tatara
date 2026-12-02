@@ -195,6 +195,30 @@ describe("createAuthz", () => {
 		});
 	});
 
+	it("passes each change to onAudit after writing its own log", async () => {
+		const store = memoryAuthzStore();
+		const changes: unknown[] = [];
+		const audited = createAuthz<Key>({
+			store,
+			catalog,
+			systemRoles: SYSTEM_ROLES,
+			onAudit: async (change) => {
+				expect(await store.listAudit("default", 10)).toHaveLength(changes.length + 1);
+				changes.push(change);
+			},
+		});
+		await audited.createRole("u1", "default", { key: "editor", name: "Editor", grants: [] });
+		expect(changes).toEqual([
+			expect.objectContaining({
+				orgId: "default",
+				actorId: "u1",
+				targetUserId: null,
+				changeType: "role_created",
+				after: expect.objectContaining({ key: "editor" }),
+			}),
+		]);
+	});
+
 	it("keeps instances separate", async () => {
 		const other = createAuthz<Key>({
 			store: memoryAuthzStore(),
