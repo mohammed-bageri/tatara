@@ -12,6 +12,11 @@ export interface Principal {
 	roles: string[];
 	kind: "user" | "service";
 	/**
+	 * The permissions the credential is limited to (API keys); authz grants such a principal these
+	 * and nothing else. Absent for sessions and tokens, whose permissions come from roles.
+	 */
+	scopes?: string[];
+	/**
 	 * The identity's attributes. For session principals: user fields (email, name, app-specific fields)
 	 * plus `session: { id, impersonatedBy, expiresAt }` for binding realtime resources and detecting
 	 * staff impersonation. For token principals: the token's claims.
