@@ -106,6 +106,20 @@ describe("gcsStorage", () => {
 		expect(create).toHaveBeenCalledTimes(1);
 		expect(store.bucket).toBe("b");
 	});
+
+	it("retries ensuring the bucket on the next put after a failure", async () => {
+		const exists = vi
+			.fn()
+			.mockRejectedValueOnce(new Error("socket hang up"))
+			.mockResolvedValue([true]);
+		const save = vi.fn(async () => {});
+		const { client } = fakeClient({ save }, { exists });
+		const store = gcsStorage({ client, bucket: "b", createBucket: true });
+		await expect(store.put("x", "1")).rejects.toThrow("socket hang up");
+		await store.put("x", "1");
+		expect(exists).toHaveBeenCalledTimes(2);
+		expect(save).toHaveBeenCalledTimes(1);
+	});
 });
 
 describe("gcsClientOptions", () => {
