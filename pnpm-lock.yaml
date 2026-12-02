@@ -32,9 +32,15 @@ importers:
       '@google/genai':
         specifier: ^1.50.1
         version: 1.52.0
+      hono:
+        specifier: ^4.13.13
+        version: 4.13.14
       openai:
         specifier: ^6.42.0
         version: 6.49.0(@aws-sdk/credential-provider-node@3.972.91)(@smithy/signature-v4@5.7.5)(ws@8.21.3)(zod@4.6.7)
+      zod:
+        specifier: ^4.6.7
+        version: 4.6.7
 
   packages/auth:
     devDependencies:
