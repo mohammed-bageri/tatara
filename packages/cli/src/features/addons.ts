@@ -1208,3 +1208,74 @@ export const ai: Feature = {
 		},
 	],
 };
+
+const ENTITLEMENTS_AGENTS = `## Entitlements
+
+- What an org may use: **features** (on/off) and **limits** (numeric, \`null\` = unlimited). Each module
+  declares its own in \`entitlements/index.ts\` (\`defineEntitlements\` from \`@tatara/entitlements\`);
+  \`tatara sync\` lists them in \`src/generated/entitlements.ts\` (tatara.json \`registries\`).
+- An org gets its plan's grants, then its live overrides (an override wins; it may expire), then the
+  catalog's \`default\` (features off, limits 0). Billing stays in the app: pass \`planOf\` in
+  \`src/core/entitlements/index.ts\` to read the plan from subscriptions, else \`setOrgPlan\` stores it.
+- Guard routes with \`middleware: [requireFeature("key")]\` or \`[enforceLimit("key", { count })]\` from
+  \`#core/entitlements/index\` (403 \`ENTITLEMENT_FEATURE_DENIED\` / \`ENTITLEMENT_LIMIT_EXCEEDED\`). In
+  services and jobs use \`hasFeature\`, \`checkLimit\` and \`entitlements.orgsWithFeature\`.
+- Change grants only through \`entitlements.setPlanGrant | setOrgPlan | setOverride\` (or the
+  \`entitlements:plan\` / \`entitlements:override\` commands): they invalidate the cache.
+- \`GET /api/entitlements/me\` tells the client what its org has.
+`;
+
+export const entitlements: Feature = {
+	id: "entitlements",
+	kind: "addon",
+	label: "Entitlements (plans, features, limits)",
+	dependencies: ["@tatara/entitlements"],
+	registries: [{ name: "entitlements", glob: "src/{modules,core}/*/entitlements/index.ts" }],
+	slots: [
+		{
+			// without organizations the app has one tenant
+			file: "src/core/entitlements/index.ts",
+			slot: "options",
+			unless: ["auth-orgs"],
+			content: 'singleTenant: "default",',
+		},
+		{
+			// invalidation reaches every process
+			file: "src/core/entitlements/index.ts",
+			slot: "options",
+			when: ["cache"],
+			content: "sharedCache: cache,",
+		},
+		{
+			file: "src/core/entitlements/index.ts",
+			slot: "imports",
+			when: ["cache"],
+			content: 'import { cache } from "#core/cache/index";',
+		},
+		{
+			file: "src/modules/entitlements/routes/entitlements.routes.ts",
+			slot: "route-options",
+			when: ["auth-orgs"],
+			content: "use: [requireOrg()],",
+		},
+		{
+			file: "src/modules/entitlements/routes/entitlements.routes.ts",
+			slot: "imports",
+			when: ["auth-orgs"],
+			content: 'import { requireOrg } from "#modules/users/services/auth";',
+		},
+		{
+			file: "src/modules/example/routes/premium-greeting.routes.ts",
+			slot: "middleware",
+			when: ["auth-orgs"],
+			content: "requireOrg(),",
+		},
+		{
+			file: "src/modules/example/routes/premium-greeting.routes.ts",
+			slot: "imports",
+			when: ["auth-orgs"],
+			content: 'import { requireOrg } from "#modules/users/services/auth";',
+		},
+		{ file: "AGENTS.md", slot: "sections", content: ENTITLEMENTS_AGENTS },
+	],
+};

@@ -57,6 +57,17 @@ function combinations(): AppOptions[] {
 					addons: ["authz"],
 					packageManager: pm,
 				});
+				for (const authMethods of [["password"], METHODS] as AuthMethod[][]) {
+					out.push({
+						name: "app",
+						orm,
+						database,
+						auth: "better-auth",
+						authMethods,
+						addons: ["entitlements", "cache", "admin"],
+						packageManager: pm,
+					});
+				}
 			}
 		}
 	}
@@ -121,6 +132,35 @@ describe("renderApp", () => {
 		expect([...(await renderApp(options)).keys()]).toContain(
 			"src/modules/example/tests/greeting.test.ts",
 		);
+	});
+
+	it("declares the entitlements registry and picks the ORM's store and tables", async () => {
+		const render = (orm: "drizzle" | "prisma", addons: Addon[]) =>
+			renderApp(
+				validateOptions({
+					name: "app",
+					orm,
+					database: "mysql",
+					auth: "better-auth",
+					authMethods: ["password"],
+					addons,
+					packageManager: "pnpm",
+				}),
+			);
+		const drizzle = await render("drizzle", ["entitlements"]);
+		const config = JSON.parse(drizzle.get("tatara.json") ?? "{}") as { registries?: unknown };
+		expect(config.registries).toEqual([
+			{ name: "entitlements", glob: "src/{modules,core}/*/entitlements/index.ts" },
+		]);
+		expect(drizzle.get("src/core/entitlements/db/entitlements.schema.ts")).toContain("mysqlTable");
+		expect(drizzle.get("src/core/entitlements/index.ts")).toContain('singleTenant: "default"');
+		expect(drizzle.has("src/modules/entitlements/routes/entitlements-admin.routes.ts")).toBe(false);
+		const prisma = await render("prisma", ["entitlements", "admin"]);
+		expect(prisma.get("src/core/entitlements/index.ts")).toContain("prismaEntitlementsStore");
+		expect(prisma.has("prisma/models/entitlements.prisma")).toBe(true);
+		expect(prisma.has("src/modules/entitlements/routes/entitlements-admin.routes.ts")).toBe(true);
+		const without = JSON.parse((await render("drizzle", [])).get("tatara.json") ?? "{}") as object;
+		expect(without).not.toHaveProperty("registries");
 	});
 
 	it("produces the expected file set for a minimal app", async () => {

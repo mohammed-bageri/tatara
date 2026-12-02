@@ -203,8 +203,13 @@ export async function addAddons(
 	const hashes = await hashFiles(project.root, report.written);
 	const files = { ...(config.generated?.files ?? {}) };
 	for (const path of report.written) if (hashes[path]) files[path] = hashes[path];
+	// registries the add-ons declare; one the app already has (by name) stays as the app set it
+	const have = new Set((config.registries ?? []).map((r) => r.name));
+	const wanted = (JSON.parse(now.get("tatara.json") ?? "{}") as ProjectConfig).registries ?? [];
+	const registries = [...(config.registries ?? []), ...wanted.filter((r) => !have.has(r.name))];
 	const next: ProjectConfig = {
 		...config,
+		...(registries.length > 0 ? { registries } : {}),
 		addons: after.addons,
 		generated: { cli: config.generated?.cli ?? config.version, files },
 	};
