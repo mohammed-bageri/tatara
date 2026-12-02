@@ -15,6 +15,8 @@ export const authzAuditActions = defineAuditActions({
 	"authz.member_removed": { label: "Member's access removed", target: "user" },
 });
 
+export type AuthzAuditAction = keyof typeof authzAuditActions;
+
 /** What authz passes to `onAudit` (structurally: audit does not depend on authz). */
 export interface AuthzChange {
 	orgId: string;
@@ -31,7 +33,7 @@ function idOf(value: unknown): string | null {
 }
 
 /** An authz change as an audit entry: `authz.<changeType>`, the member or role as target. */
-export function fromAuthzChange(change: AuthzChange): AuditEntry<string> {
+export function fromAuthzChange(change: AuthzChange): AuditEntry<AuthzAuditAction> {
 	const roleId = idOf(change.after) ?? idOf(change.before);
 	const target = change.targetUserId
 		? { kind: "user", id: change.targetUserId }
@@ -42,7 +44,8 @@ export function fromAuthzChange(change: AuthzChange): AuditEntry<string> {
 		orgId: change.orgId,
 		// authz records "system" for changes nobody made (org hooks, commands)
 		actor: change.actorId === "system" ? SYSTEM_ACTOR : { kind: "user", id: change.actorId },
-		action: `authz.${change.changeType}`,
+		// authz reports only the change types listed above
+		action: `authz.${change.changeType}` as AuthzAuditAction,
 		target,
 		meta: {
 			...(change.before !== undefined && { before: change.before }),

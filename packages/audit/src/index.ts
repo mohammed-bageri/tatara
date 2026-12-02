@@ -9,7 +9,12 @@ export {
 	createAudit,
 	SYSTEM_ACTOR,
 } from "./audit.ts";
-export { type AuthzChange, authzAuditActions, fromAuthzChange } from "./authz.ts";
+export {
+	type AuthzAuditAction,
+	type AuthzChange,
+	authzAuditActions,
+	fromAuthzChange,
+} from "./authz.ts";
 export {
 	type AuditActionLabels,
 	type AuditActionSpec,
