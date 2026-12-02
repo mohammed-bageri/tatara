@@ -29,7 +29,7 @@ export interface AddOptions {
 	formatFile?: (file: string, project: Project) => Promise<void>;
 }
 
-const optionsOf = (config: ProjectConfig): AppOptions => ({
+export const optionsOf = (config: ProjectConfig): AppOptions => ({
 	name: config.name,
 	orm: config.orm,
 	database: config.database,
