@@ -1,5 +1,11 @@
 import type { Channel } from "./define.ts";
-import type { NotificationRow, NotificationStore } from "./store.ts";
+import type {
+	DeferredDelivery,
+	NotificationPreferenceStore,
+	NotificationPreferences,
+	NotificationRow,
+	NotificationStore,
+} from "./store.ts";
 
 /** `sent`: channels taken (or pending, at-least-once); `delivered`: at-least-once channels that went out */
 type Row = NotificationRow & { key: string; inApp: boolean; sent: Channel[]; delivered: Channel[] };
@@ -89,6 +95,41 @@ export function memoryNotificationStore(): NotificationStore & {
 		},
 		async removePushTokens(list) {
 			for (const token of list) tokens.delete(token);
+		},
+	};
+}
+
+/** An in-process preference store for tests. */
+export function memoryNotificationPreferenceStore(): NotificationPreferenceStore & {
+	deferred: DeferredDelivery[];
+} {
+	const saved = new Map<string, NotificationPreferences>();
+	const deferred: DeferredDelivery[] = [];
+	const id = (orgId: string, userId: string) => JSON.stringify([orgId, userId]);
+	return {
+		deferred,
+		async get(orgId, userId) {
+			const found = saved.get(id(orgId, userId));
+			return found ? structuredClone(found) : null;
+		},
+		async set(orgId, userId, preferences) {
+			saved.set(id(orgId, userId), structuredClone(preferences));
+		},
+		async defer(item) {
+			if (!deferred.some((d) => d.key === item.key && d.channel === item.channel))
+				deferred.push({ ...item });
+		},
+		async due(now, limit) {
+			return deferred
+				.filter((d) => d.releaseAt <= now)
+				.sort((a, b) => a.releaseAt.getTime() - b.releaseAt.getTime())
+				.slice(0, limit);
+		},
+		async remove(ids) {
+			for (const removed of ids) {
+				const at = deferred.findIndex((d) => d.id === removed);
+				if (at >= 0) deferred.splice(at, 1);
+			}
 		},
 	};
 }

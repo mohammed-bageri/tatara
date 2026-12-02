@@ -365,9 +365,18 @@ importers:
 
   packages/notifications:
     devDependencies:
+      '@hono/zod-openapi':
+        specifier: ^1.6.3
+        version: 1.6.3(hono@4.13.14)(zod@4.6.7)
+      '@tatara/auth':
+        specifier: workspace:^
+        version: link:../auth
       '@tatara/core':
         specifier: workspace:^
         version: link:../core
+      '@tatara/http':
+        specifier: workspace:^
+        version: link:../http
       '@tatara/jobs':
         specifier: workspace:^
         version: link:../jobs
@@ -377,6 +386,9 @@ importers:
       drizzle-orm:
         specifier: ^0.45.4
         version: 0.45.4(@opentelemetry/api@1.10.0)(@types/pg@8.23.1)(kysely@0.29.7)(mysql2@3.24.6(@types/node@24.19.2))(pg@8.23.1)
+      hono:
+        specifier: ^4.13.13
+        version: 4.13.14
       pg:
         specifier: ^8.23.1
         version: 8.23.1

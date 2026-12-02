@@ -1,7 +1,7 @@
 {
 	"name": "@tatara/notifications",
 	"version": "0.4.2",
-	"description": "tatara notifications: one notify for in-app, email, SMS and push, delivered through jobs",
+	"description": "tatara notifications: one notify for in-app, email, SMS and push, with per-user preferences, quiet hours and digests, delivered through jobs",
 	"type": "module",
 	"license": "MIT",
 	"sideEffects": false,
@@ -17,6 +17,10 @@
 		"./prisma": {
 			"types": "./dist/prisma.d.mts",
 			"import": "./dist/prisma.mjs"
+		},
+		"./routes": {
+			"types": "./dist/routes.d.mts",
+			"import": "./dist/routes.mjs"
 		}
 	},
 	"files": [
@@ -34,10 +38,26 @@
 	"peerDependencies": {
 		"@tatara/core": "^0.2.1",
 		"zod": "^4.6.7",
-		"drizzle-orm": "^0.45.4"
+		"drizzle-orm": "^0.45.4",
+		"@hono/zod-openapi": "^1.6.3",
+		"@tatara/auth": "^0.7.2",
+		"@tatara/http": "^0.8.1",
+		"hono": "^4.13.13"
 	},
 	"peerDependenciesMeta": {
 		"drizzle-orm": {
+			"optional": true
+		},
+		"@hono/zod-openapi": {
+			"optional": true
+		},
+		"@tatara/auth": {
+			"optional": true
+		},
+		"@tatara/http": {
+			"optional": true
+		},
+		"hono": {
 			"optional": true
 		}
 	},
@@ -48,7 +68,11 @@
 		"pino": "^10.4.0",
 		"drizzle-orm": "^0.45.4",
 		"pg": "^8.23.1",
-		"@types/pg": "8.23.1"
+		"@types/pg": "8.23.1",
+		"@hono/zod-openapi": "^1.6.3",
+		"@tatara/auth": "workspace:^",
+		"@tatara/http": "workspace:^",
+		"hono": "^4.13.13"
 	},
 	"publishConfig": {
 		"access": "public"

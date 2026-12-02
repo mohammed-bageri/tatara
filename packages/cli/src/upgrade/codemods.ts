@@ -14,6 +14,7 @@ import { httpLimits } from "./codemods/http-limits.ts";
 import { httpPackage } from "./codemods/http-package.ts";
 import { jobsDrivers } from "./codemods/jobs-drivers.ts";
 import { migrationStatus } from "./codemods/migration-status.ts";
+import { notificationRoutesFactory } from "./codemods/notification-routes.ts";
 import { notifierRoles } from "./codemods/notifier-roles.ts";
 import { packageCommands } from "./codemods/package-commands.ts";
 import { schemaUrlCodemod } from "./codemods/schema-url.ts";
@@ -54,4 +55,5 @@ export const CODEMODS: readonly Codemod[] = [
 	errorOptions,
 	migrationStatus,
 	schemaUrlCodemod,
+	notificationRoutesFactory,
 ];

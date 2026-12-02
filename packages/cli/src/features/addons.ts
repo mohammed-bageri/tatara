@@ -743,11 +743,16 @@ export const notifications: Feature = {
   Channels are at most once (a crash mid-send loses that send); list one in the notifier's
   \`delivery\` as \`"at-least-once"\` to resend it after a crash, with a stable idempotency key per send.
   Pass \`executor\` (with the Postgres jobs driver) to send only if your transaction commits.
-- The rules are the app's: \`allow({ userId, notification, channel, data })\` in the notifier decides
-  who gets which channel (store preferences in your own table); the inbox routes and tables are
-  yours to change too.
-- The inbox: \`GET /api/notifications\` (cursor), \`/unread-count\`, \`POST /read\`, and
-  \`POST|DELETE /push-tokens\` for devices. \`SMS_DRIVER=twilio\` and \`PUSH_DRIVER=fcm\` send for real.
+- Categories: \`defineNotificationCategory({ name, description, channels, urgency?, required?, digest? })\`,
+  named by a notification's \`category\` (and \`urgency\`, or a function of its data). Users switch each
+  category's channels, set quiet hours (with a timezone) and an hourly or daily digest
+  (\`services/preferences.ts\`, tables \`notification_preferences\` and \`deferred_notifications\`).
+  In-app and \`urgent\` go at once; non-urgent email goes into the digest, other channels wait for
+  quiet hours to end; \`schedules/release.ts\` sends what's due. \`allow({ userId, notification,
+  channel, data })\` in the notifier is asked first, for your own rules.
+- Routes (\`notificationRoutes\` from \`@tatara/notifications/routes\`): \`GET /api/notifications\` (cursor),
+  \`/unread-count\`, \`POST /read\`, \`POST|DELETE /push-tokens\` for devices, and \`GET|PATCH /preferences\`.
+  \`SMS_DRIVER=twilio\` and \`PUSH_DRIVER=fcm\` send for real.
 - In tests, jobs run inline: \`await (jobs.driver as InlineDriver).drain()\` after \`notify\`.
 `,
 		},

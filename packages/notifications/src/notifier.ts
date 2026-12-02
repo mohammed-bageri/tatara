@@ -14,7 +14,8 @@ import {
 	type Translate,
 } from "./define.ts";
 import { renderInApp } from "./localize.ts";
-import type { NotificationStore } from "./store.ts";
+import type { NotificationPreferencesService } from "./preferences.ts";
+import type { DeferredDelivery, NotificationPreferences, NotificationStore } from "./store.ts";
 
 /**
  * Passed with every send. `idempotencyKey` is `<notification id>:<channel>:<user id>`, the same on
@@ -111,12 +112,28 @@ export interface NotifierOptions {
 		channel: Channel;
 		data: unknown;
 	}): boolean | Promise<boolean>;
+	/**
+	 * Users' preferences (`createNotificationPreferences`), asked after `allow`: category switches,
+	 * quiet hours and digests. Held channels wait in its store until `release()` sends them.
+	 */
+	preferences?: NotificationPreferencesService;
+	/** the one email a digest sends; by default each notification's email, one after another */
+	digest?(entries: readonly DigestEntry[], language: string): EmailContent;
+	/** the clock quiet hours and digests read; for tests */
+	now?(): Date;
 	defaultLanguage?: string;
 	logger: CoreLogger;
 }
 
+/** One notification in a digest, with the email it would have sent on its own. */
+export interface DigestEntry {
+	notification: string;
+	email: EmailContent;
+}
+
 export const FANOUT_TOPIC = "notifications.fanout" as const;
 export const DELIVER_TOPIC = "notifications.deliver" as const;
+export const DIGEST_TOPIC = "notifications.digest" as const;
 
 const recipientsSchema = z.union([
 	z.object({ user: z.string().min(1) }),
@@ -142,6 +159,16 @@ const deliverSchema = z.object({
 	data: z.unknown(),
 	channels: channelsSchema.optional(),
 	key: z.string().min(1),
+	/** released after it was held: quiet hours and digests no longer apply */
+	released: z.boolean().optional(),
+});
+
+const digestSchema = z.object({
+	orgId: z.string().min(1),
+	userId: z.string().min(1),
+	items: z
+		.array(z.object({ notification: z.string().min(1), data: z.unknown(), key: z.string().min(1) }))
+		.min(1),
 });
 
 /** A notifications consumer, typed up front so an app's consumer files need no inference. */
@@ -153,6 +180,7 @@ export interface NotificationConsumer<T extends string, S extends z.ZodType> {
 }
 export type FanoutConsumer = NotificationConsumer<typeof FANOUT_TOPIC, typeof fanoutSchema>;
 export type DeliverConsumer = NotificationConsumer<typeof DELIVER_TOPIC, typeof deliverSchema>;
+export type DigestConsumer = NotificationConsumer<typeof DIGEST_TOPIC, typeof digestSchema>;
 
 export interface NotifyInput<N extends string = string, D = unknown> {
 	orgId: string;
@@ -173,6 +201,7 @@ export function createNotifier<Names extends object = Record<string, unknown>>(
 ) {
 	const byName = new Map(options.notifications.map((n) => [n.name, n]));
 	const { store } = options;
+	const now = options.now ?? (() => new Date());
 	const atLeastOnce = (channel: Channel) => options.delivery?.[channel] === "at-least-once";
 	if (CHANNELS.some(atLeastOnce) && (!store.claimPending || !store.markSent))
 		throw new Error("At-least-once delivery needs a store with claimPending() and markSent()");
@@ -239,10 +268,12 @@ export function createNotifier<Names extends object = Record<string, unknown>>(
 			const data = def.schema.parse(job.data);
 			const wanted = job.channels ?? [...def.channels];
 			const channels: Channel[] = [];
-			for (const channel of wanted)
+			const held: DeferredDelivery[] = [];
+			let preferences: NotificationPreferences | undefined;
+			for (const channel of wanted) {
 				if (
-					!options.allow ||
-					(await options.allow({
+					options.allow &&
+					!(await options.allow({
 						orgId: job.orgId,
 						userId: job.userId,
 						notification: def.name,
@@ -250,7 +281,35 @@ export function createNotifier<Names extends object = Record<string, unknown>>(
 						data,
 					}))
 				)
-					channels.push(channel);
+					continue;
+				if (options.preferences) {
+					preferences ??= await options.preferences.get(job.orgId, job.userId);
+					const decision = options.preferences.decide(preferences, {
+						definition: def,
+						channel,
+						data,
+						now: now(),
+					});
+					if (decision.action === "skip") continue;
+					// a released channel was already held once: it goes now
+					if (decision.action === "defer" && !job.released) {
+						held.push({
+							id: randomUUID(),
+							orgId: job.orgId,
+							userId: job.userId,
+							notification: def.name,
+							channel,
+							data: job.data,
+							key: job.key,
+							digest: decision.digest,
+							releaseAt: decision.until,
+						});
+						continue;
+					}
+				}
+				channels.push(channel);
+			}
+			for (const item of held) await options.preferences?.store.defer(item);
 			if (channels.length === 0) return;
 			const contact = (await options.contact(job.userId)) ?? {};
 			const language = contact.language ?? options.defaultLanguage ?? "en";
@@ -362,6 +421,113 @@ export function createNotifier<Names extends object = Record<string, unknown>>(
 		}
 	}
 
-	const consumers: readonly [FanoutConsumer, DeliverConsumer] = [fanout, deliver];
-	return { notify, consumers };
+	const digest: DigestConsumer = {
+		topic: DIGEST_TOPIC,
+		description: "Sends one user the email of every notification held for their digest, as one",
+		schema: digestSchema,
+		async handle(job, ctx) {
+			const skip = (why: string) =>
+				ctx.logger.debug({ userId: job.userId, why }, "notification digest skipped");
+			if (!options.email) return skip("no email sender");
+			const contact = (await options.contact(job.userId)) ?? {};
+			if (!contact.email) return skip("no email address");
+			const language = contact.language ?? options.defaultLanguage ?? "en";
+			const entries: DigestEntry[] = [];
+			const taken: string[] = [];
+			for (const item of job.items) {
+				const def = byName.get(item.notification);
+				if (!def) continue;
+				const data = def.schema.parse(item.data);
+				const record = await store.claim({
+					id: randomUUID(),
+					orgId: job.orgId,
+					userId: job.userId,
+					name: def.name,
+					inApp: null,
+					idempotencyKey: item.key,
+				});
+				// taken like any email: a redelivered digest leaves out what already went
+				if (!(await store.claimChannel(record.id, "email"))) continue;
+				taken.push(record.id);
+				entries.push({
+					notification: def.name,
+					email: renderChannel(def, "email", data, language) as EmailContent,
+				});
+			}
+			if (entries.length === 0) return;
+			const content = (options.digest ?? defaultDigest)(entries, language);
+			try {
+				await options.email.send(
+					{ to: contact.email, ...content },
+					{ idempotencyKey: `digest:${taken[0]}:${job.userId}`, orgId: job.orgId, language },
+				);
+			} catch (error) {
+				for (const id of taken) await store.releaseChannel(id, "email");
+				throw error;
+			}
+		},
+	};
+
+	/**
+	 * Sends what quiet hours and digests held, once it's due: each held channel as a delivery of
+	 * its own, each user's digest as one email. Run it from a schedule; returns how many it released.
+	 */
+	async function release(input: { now?: Date; limit?: number } = {}): Promise<number> {
+		const prefs = options.preferences;
+		if (!prefs) return 0;
+		const due = await prefs.store.due(input.now ?? now(), input.limit ?? 500);
+		const digests = new Map<string, DeferredDelivery[]>();
+		for (const item of due) {
+			if (item.digest) {
+				const user = JSON.stringify([item.orgId, item.userId]);
+				digests.set(user, [...(digests.get(user) ?? []), item]);
+				continue;
+			}
+			await options.enqueue(
+				DELIVER_TOPIC,
+				{
+					orgId: item.orgId,
+					userId: item.userId,
+					notification: item.notification,
+					data: item.data,
+					channels: [item.channel],
+					key: item.key,
+					released: true,
+				},
+				{ orgId: item.orgId },
+			);
+		}
+		for (const items of digests.values()) {
+			const [first] = items;
+			if (!first) continue;
+			await options.enqueue(
+				DIGEST_TOPIC,
+				{
+					orgId: first.orgId,
+					userId: first.userId,
+					items: items.map((i) => ({ notification: i.notification, data: i.data, key: i.key })),
+				},
+				{ orgId: first.orgId },
+			);
+		}
+		// removed once queued: a crash in between queues them again, and the channel claims dedupe
+		await prefs.store.remove(due.map((i) => i.id));
+		return due.length;
+	}
+
+	const consumers: readonly [FanoutConsumer, DeliverConsumer, DigestConsumer] = [
+		fanout,
+		deliver,
+		digest,
+	];
+	return { notify, consumers, release };
+}
+
+function defaultDigest(entries: readonly DigestEntry[], _language: string): EmailContent {
+	const [only] = entries;
+	if (entries.length === 1 && only) return only.email;
+	return {
+		subject: `${entries.length} notifications`,
+		text: entries.map((e) => `${e.email.subject}\n\n${e.email.text}`).join("\n\n---\n\n"),
+	};
 }
