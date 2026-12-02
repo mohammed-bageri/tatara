@@ -195,7 +195,7 @@ export const SCENARIOS: Scenario[] = [
 	}),
 	// apps made by released CLIs, upgraded to this one
 	...(["0.15.2", "0.21.0"] as const).map((from) =>
-		scenario(`upgrade-from-${from}`, {
+		scenario(`upgrade-from-${from.replaceAll(".", "-")}`, {
 			orm: "drizzle",
 			database: "postgres",
 			auth: "better-auth",
