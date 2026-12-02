@@ -19,12 +19,12 @@ import type { NotificationStore } from "./store.ts";
 /**
  * Passed with every send. `idempotencyKey` is `<notification id>:<channel>:<user id>`, the same on
  * every retry: hand it to a provider that dedupes on one, so an at-least-once resend isn't sent twice.
- * Additional fields (orgId, language) are available for senders that need them (e.g. email queue).
+ * `orgId` and `language` are the notification's org and the language the content was rendered in.
  */
 export interface SendOptions {
 	idempotencyKey: string;
-	orgId?: string;
-	language?: string;
+	orgId: string;
+	language: string;
 }
 
 export interface SmsSender {
@@ -195,7 +195,7 @@ export function createNotifier<Names extends object = Record<string, unknown>>(
 				orgId: input.orgId,
 				to: input.to,
 				notification: def.name,
-				data: parsed.data, // Use parsed/validated value so types like Date survive JSON serialization
+				data: parsed.data,
 				...(input.channels ? { channels: [...input.channels] } : {}),
 				key: input.idempotencyKey ?? randomUUID(),
 			},
@@ -320,7 +320,7 @@ export function createNotifier<Names extends object = Record<string, unknown>>(
 						name: def.name,
 						...inApp,
 						...renderInApp(inApp, language, options.translate),
-						...sendOptions,
+						idempotencyKey: sendOptions.idempotencyKey,
 					});
 				return "sent";
 			case "email": {
