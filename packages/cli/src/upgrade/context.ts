@@ -1,6 +1,6 @@
 import { existsSync } from "node:fs";
 import { mkdir, readFile, rm, writeFile } from "node:fs/promises";
-import { dirname, join } from "node:path";
+import { dirname, join, posix } from "node:path";
 import { glob } from "tinyglobby";
 import { renderApp } from "../engine/generate.ts";
 import type { Project } from "../project/config.ts";
@@ -29,6 +29,8 @@ export interface UpgradeContext {
 	report: UpgradeReport;
 	read(path: string): Promise<string>;
 	write(path: string, text: string): Promise<void>;
+	/** Files matching `patterns` (tinyglobby, from the app root), including this upgrade's writes. */
+	list(patterns: string[]): Promise<string[]>;
 	/** Deletes a framework file the app never changed; a changed file is kept and reported. */
 	removeIfUnchanged(path: string): Promise<"removed" | "kept" | "missing">;
 	/** Deletes a file whose content was written elsewhere (a move). */
@@ -44,6 +46,44 @@ export interface UpgradeContext {
 
 const escapeRegExp = (text: string) => text.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
 
+const SOURCE = /\.(?:[cm]?ts|tsx)$/;
+const SOURCE_GLOBS = ["src/**/*.{ts,tsx,mts,cts}", "tests/**/*.{ts,tsx,mts,cts}"];
+
+/** The subset of glob syntax upgrade code uses: `**`, `*`, `{a,b}`. */
+function globToRegExp(pattern: string): RegExp {
+	let out = "";
+	for (let i = 0; i < pattern.length; i++) {
+		const c = pattern[i] as string;
+		if (c === "*" && pattern[i + 1] === "*") {
+			out += pattern[i + 2] === "/" ? "(?:.*/)?" : ".*";
+			i += pattern[i + 2] === "/" ? 2 : 1;
+		} else if (c === "*") out += "[^/]*";
+		else if (c === "{") out += "(?:";
+		else if (c === "}") out += ")";
+		else if (c === ",") out += "|";
+		else out += escapeRegExp(c);
+	}
+	return new RegExp(`^${out}$`);
+}
+
+/** Specifiers that can reach `target` from `importer`: relative (with or without extension) and `#`. */
+export function specifiersFor(importer: string, target: string): string[] {
+	const noExt = target.replace(SOURCE, "");
+	const out = new Set<string>();
+	if (noExt.startsWith("src/")) {
+		const hash = `#${noExt.slice("src/".length)}`;
+		out.add(hash);
+		if (hash.endsWith("/index")) out.add(hash.slice(0, -"/index".length));
+	}
+	let rel = posix.relative(posix.dirname(importer), noExt);
+	if (!rel.startsWith(".")) rel = `./${rel}`;
+	const ext = /\.(?:[cm]?ts|tsx)$/.exec(target)?.[0] ?? ".ts";
+	const jsExt = ext.replace("ts", "js").replace("jsx", "js");
+	for (const spec of [rel, `${rel}${ext}`, `${rel}${jsExt}`]) out.add(spec);
+	if (rel.endsWith("/index")) out.add(rel.slice(0, -"/index".length));
+	return [...out];
+}
+
 export function createContext(
 	project: Project,
 	appBaseline: Baseline,
@@ -55,6 +95,7 @@ export function createContext(
 		async isUnchanged(path, content) {
 			return ours.get(path) === hashContent(content) || appBaseline.isUnchanged(path, content);
 		},
+		problems: () => appBaseline.problems?.() ?? [],
 	};
 	const report: UpgradeReport = {
 		ran: [],
@@ -66,19 +107,52 @@ export function createContext(
 		blocked: [],
 	};
 	const abs = (path: string) => join(project.root, path);
+	// --dry-run: writes and removals land here, so later codemods see earlier ones' edits
+	const overlay = new Map<string, string | null>();
+	const exists = (path: string) =>
+		overlay.has(path) ? overlay.get(path) !== null : existsSync(abs(path));
+	const read = async (path: string): Promise<string> => {
+		if (overlay.has(path)) {
+			const text = overlay.get(path);
+			if (text === null || text === undefined)
+				throw Object.assign(new Error(`ENOENT: ${path} (removed by this upgrade)`), {
+					code: "ENOENT",
+				});
+			return text;
+		}
+		return readFile(abs(path), "utf8");
+	};
+	const unlink = async (path: string) => {
+		if (opts.dryRun) overlay.set(path, null);
+		else await rm(abs(path));
+	};
+	const list = async (patterns: string[]) => {
+		const found = new Set(
+			await glob(patterns, { cwd: project.root, ignore: ["src/generated/**"], dot: true }),
+		);
+		const matchers = patterns.map(globToRegExp);
+		for (const [path, text] of overlay) {
+			if (text === null) found.delete(path);
+			else if (matchers.some((m) => m.test(path))) found.add(path);
+		}
+		return [...found].sort();
+	};
 	let rendered: Promise<Map<string, string>> | undefined;
 	const ejected = ejectedPackages(project.config);
 	const write = async (path: string, written: string) => {
 		// the app owns ejected packages: new code imports its copy, never the package
-		const text = path.endsWith(".ts") ? pointAtEjected(written, ejected) : written;
+		const text = SOURCE.test(path) ? pointAtEjected(written, ejected) : written;
 		if (!report.written.includes(path)) {
 			report.written.push(path);
-			const before = existsSync(abs(path)) ? await readFile(abs(path), "utf8") : undefined;
+			const before = exists(path) ? await read(path) : undefined;
 			if (before === undefined || (await baseline.isUnchanged(path, before)))
 				report.regenerated.push(path);
 		}
 		ours.set(path, hashContent(text));
-		if (opts.dryRun) return;
+		if (opts.dryRun) {
+			overlay.set(path, text);
+			return;
+		}
 		await mkdir(dirname(abs(path)), { recursive: true });
 		await writeFile(abs(path), text);
 	};
@@ -87,18 +161,19 @@ export function createContext(
 		project,
 		baseline,
 		report,
-		read: (path) => readFile(abs(path), "utf8"),
+		read,
 		write,
+		list,
 		async remove(path) {
-			if (!existsSync(abs(path))) return;
-			if (!opts.dryRun) await rm(abs(path));
+			if (!exists(path)) return;
+			await unlink(path);
 			report.removed.push(path);
 		},
 		async removeIfUnchanged(path) {
-			if (!existsSync(abs(path))) return "missing";
-			const content = await readFile(abs(path), "utf8");
+			if (!exists(path)) return "missing";
+			const content = await read(path);
 			if (await baseline.isUnchanged(path, content)) {
-				if (!opts.dryRun) await rm(abs(path));
+				await unlink(path);
 				report.removed.push(path);
 				return "removed";
 			}
@@ -113,11 +188,8 @@ export function createContext(
 		async rewriteImports(from, to) {
 			const pattern = new RegExp(`(["'])${escapeRegExp(from)}(?=(?:/[^"']*)?\\1)`, "g");
 			let changed = 0;
-			for (const path of await glob(["src/**/*.ts", "tests/**/*.ts"], {
-				cwd: project.root,
-				ignore: ["src/generated/**"],
-			})) {
-				const text = await readFile(abs(path), "utf8");
+			for (const path of await list(SOURCE_GLOBS)) {
+				const text = await read(path);
 				const next = text.replace(pattern, `$1${to}`);
 				if (next !== text) {
 					await write(path, next);
@@ -135,13 +207,11 @@ export function createContext(
 			const next = await ctx.renderCurrent(path);
 			if (next === undefined) {
 				// no longer generated, but still imported: removing it would break the importer
-				const spec = `#${path.replace(/^src\//, "").replace(/\.ts$/, "")}`;
 				const importers: string[] = [];
-				for (const other of await glob(["src/**/*.ts", "tests/**/*.ts"], {
-					cwd: project.root,
-					ignore: ["src/generated/**"],
-				})) {
-					if (other !== path && importsOf(await readFile(abs(other), "utf8"), spec))
+				for (const other of await list(SOURCE_GLOBS)) {
+					if (other === path) continue;
+					const text = await read(other);
+					if (specifiersFor(other, path).some((spec) => importsOf(text, spec)))
 						importers.push(other);
 				}
 				if (importers.length > 0) {
@@ -159,7 +229,7 @@ export function createContext(
 				if (!report.notes.includes(note)) report.notes.push(note);
 				return;
 			}
-			const pkg = JSON.parse(await readFile(abs("package.json"), "utf8")) as Record<
+			const pkg = JSON.parse(await read("package.json")) as Record<
 				string,
 				Record<string, string> | undefined
 			>;
