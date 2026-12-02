@@ -163,7 +163,7 @@ export function createI18n({
 
 	/** Translates `key` ("errors.NOT_FOUND" or "errors:NOT_FOUND"), falling back to the default language, then `fallback`. */
 	function t(language: string, key: string, fallback = key, vars: TranslateVars = {}): string {
-		return interpolate(find(language, key, vars.count, vars.context) ?? fallback, vars);
+		return interpolate(find(resolveLanguage(language), key, vars.count, vars.context) ?? fallback, vars);
 	}
 
 	/** A translator for one language (unsupported → default); missing keys give `defaultValue`, else the key. */
@@ -199,7 +199,8 @@ export function createI18n({
 		language: string,
 		values: Partial<Record<string, string | null | undefined>>,
 	): string {
-		return values[language] || values[defaultLanguage] || "";
+		const resolved = resolveLanguage(language);
+		return values[resolved] || values[defaultLanguage] || "";
 	}
 
 	function accepted(header: string): string | undefined {

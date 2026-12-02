@@ -323,3 +323,109 @@ describe("definitionRenderer", () => {
 		expect(await render(job as never, {})).toBeNull();
 	});
 });
+
+describe("bookkeeping after send", () => {
+	it("does not re-queue an email after successful send if bookkeeping fails", async () => {
+		const { queue, store, mailer } = setup();
+		let updateCallCount = 0;
+		const originalUpdate = store.update.bind(store);
+		vi.spyOn(store, "update").mockImplementation(async (id, patch) => {
+			updateCallCount++;
+			// First update (after successful send) fails
+			if (updateCallCount === 1 && patch.status === "sent") {
+				throw new Error("Database connection lost");
+			}
+			return originalUpdate(id, patch);
+		});
+
+		await queue.enqueue(input());
+		await queue.process();
+
+		// Mailer should be called only once despite the DB error
+		expect(mailer.send).toHaveBeenCalledTimes(1);
+		// The job should not be re-queued for retry
+		const job = [...store.jobs.values()][0];
+		expect(job?.status).not.toBe("pending");
+	});
+});
+
+describe("suppression reasons", () => {
+	it("distinguishes unsubscribed from bounced/complained suppression reasons", async () => {
+		const tokens = createUnsubscribeTokens({ secret: "s3cret" });
+		const { queue, mailer, suppressions } = setup({
+			unsubscribe: {
+				tokens,
+				urls: async (job, token) => ({
+					page: `https://app/unsubscribe/${token}`,
+					oneClick: `https://api/email/unsubscribe/${token}`,
+				}),
+			},
+		});
+
+		// Job with unsubscribe link suppressed by "unsubscribed"
+		await queue.enqueue(input({ idempotencyKey: "k1", unsubscribeLink: true }));
+		await suppressions.suppress({ orgId: "org-1", address: "ada@example.com", reason: "unsubscribed" });
+
+		// Job without unsubscribe link with same address
+		await queue.enqueue(input({ idempotencyKey: "k2", recipient: "ada@example.com", unsubscribeLink: false }));
+
+		await queue.process();
+
+		// Only the marketing email (with unsubscribe) should be cancelled
+		// The transactional email (without unsubscribe) should still send
+		expect(mailer.send).toHaveBeenCalledTimes(1);
+	});
+});
+
+describe("batch lease renewal", () => {
+	it("renews lease per job to prevent expiration on slow batches", async () => {
+		const store = memoryEmailQueueStore();
+		let clock = new Date("2026-01-01T10:00:00Z");
+		const sent: string[] = [];
+		let sendDelay = 0;
+
+		const mailer = {
+			send: vi.fn(async (m: EmailMessage): Promise<{ id: string | null }> => {
+				// Simulate slow send
+				await new Promise(resolve => setTimeout(resolve, sendDelay));
+				sent.push(m.to);
+				return { id: `<msg-${sent.length}>` };
+			}),
+		};
+
+		const queue = createEmailQueue({
+			store,
+			mailer,
+			render: () => ({ subject: "Test", text: "Test" }),
+			leaseMs: 60_000, // 1 minute lease
+			logger,
+			now: () => clock,
+		});
+
+		// Enqueue multiple jobs
+		for (let i = 0; i < 3; i++) {
+			await queue.enqueue({
+				orgId: "org-1",
+				templateKey: "test",
+				recipient: `user${i}@example.com`,
+				variables: {},
+				idempotencyKey: `key-${i}`,
+			});
+		}
+
+		// Set delay to 40 seconds per send (3 jobs = 120 seconds total, exceeds 1 min lease)
+		sendDelay = 40_000;
+
+		// Start processing
+		const processPromise = queue.process({ limit: 3 });
+
+		// Advance time during processing
+		clock = new Date("2026-01-01T10:02:30Z"); // 2.5 minutes later
+
+		await processPromise;
+
+		// All jobs should complete without being reclaimed
+		expect(sent).toHaveLength(3);
+		expect(mailer.send).toHaveBeenCalledTimes(3);
+	});
+});

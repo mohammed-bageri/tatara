@@ -5,6 +5,32 @@ const DEFAULT_PRIMARY_COLOR = "#000000";
 const DEFAULT_BACKGROUND_COLOR = "#f5f5f5";
 const CONTENT_BACKGROUND_COLOR = "#ffffff";
 
+/** Validates a hex color code or CSS color keyword; returns default on invalid input. */
+function validateColor(color: string | undefined, defaultColor: string): string {
+	if (!color) return defaultColor;
+	const trimmed = color.trim();
+	// Allow hex colors (#RGB, #RRGGBB, #RRGGBBAA)
+	if (/^#([0-9a-fA-F]{3}|[0-9a-fA-F]{6}|[0-9a-fA-F]{8})$/.test(trimmed)) {
+		return trimmed;
+	}
+	// Allow common CSS color keywords
+	if (/^(black|white|red|green|blue|yellow|orange|purple|gray|grey|transparent)$/i.test(trimmed)) {
+		return trimmed.toLowerCase();
+	}
+	return defaultColor;
+}
+
+/** Validates a BCP-47 language tag; returns "en" on invalid input. */
+function validateLanguage(language: string | undefined): string {
+	if (!language) return "en";
+	const trimmed = language.trim();
+	// BCP-47: letters, optionally followed by hyphen and more letters/numbers
+	if (/^[a-zA-Z]{2,3}(-[a-zA-Z0-9]+)*$/.test(trimmed)) {
+		return trimmed;
+	}
+	return "en";
+}
+
 export interface EmailBranding {
 	companyName: string;
 	logoUrl?: string;
@@ -52,10 +78,10 @@ export function wrapEmailContent(
 	branding: EmailBranding,
 	options: LayoutOptions = {},
 ): string {
-	const language = options.language ?? "en";
+	const language = validateLanguage(options.language ?? "en");
 	const { unsubscribeUrl } = options;
 	const labels = options.labels ?? layoutLabels(language);
-	const primaryColor = branding.primaryColor || DEFAULT_PRIMARY_COLOR;
+	const primaryColor = validateColor(branding.primaryColor, DEFAULT_PRIMARY_COLOR);
 	const currentYear = options.year ?? new Date().getFullYear();
 	const dir = textDirection(language);
 	const supportLabel = labels.support;
@@ -209,18 +235,19 @@ export function createEmailButton(
 	url: string,
 	primaryColor = DEFAULT_PRIMARY_COLOR,
 ): string {
+	const validatedColor = validateColor(primaryColor, DEFAULT_PRIMARY_COLOR);
 	return `
     <table role="presentation" cellpadding="0" cellspacing="0" width="100%" style="margin: 24px 0;">
       <tr>
         <td align="center">
           <!--[if mso]>
-          <v:roundrect xmlns:v="urn:schemas-microsoft-com:vml" xmlns:w="urn:schemas-microsoft-com:office:word" href="${escapeHtml(url)}" style="height:48px;v-text-anchor:middle;width:200px;" arcsize="17%" strokecolor="${primaryColor}" fillcolor="${primaryColor}">
+          <v:roundrect xmlns:v="urn:schemas-microsoft-com:vml" xmlns:w="urn:schemas-microsoft-com:office:word" href="${escapeHtml(url)}" style="height:48px;v-text-anchor:middle;width:200px;" arcsize="17%" strokecolor="${validatedColor}" fillcolor="${validatedColor}">
             <w:anchorlock/>
             <center style="color:#ffffff;font-family:'Segoe UI',Tahoma,Geneva,Verdana,sans-serif;font-size:16px;font-weight:600;">${escapeHtml(text)}</center>
           </v:roundrect>
           <![endif]-->
           <!--[if !mso]><!-->
-          <a href="${escapeHtml(url)}" class="button" style="background-color: ${primaryColor}; border-radius: 8px; color: #ffffff; display: inline-block; font-family: 'Segoe UI', Tahoma, Geneva, Verdana, sans-serif; font-size: 16px; font-weight: 600; line-height: 1; padding: 14px 28px; text-align: center; text-decoration: none;">
+          <a href="${escapeHtml(url)}" class="button" style="background-color: ${validatedColor}; border-radius: 8px; color: #ffffff; display: inline-block; font-family: 'Segoe UI', Tahoma, Geneva, Verdana, sans-serif; font-size: 16px; font-weight: 600; line-height: 1; padding: 14px 28px; text-align: center; text-decoration: none;">
             ${escapeHtml(text)}
           </a>
           <!--<![endif]-->
@@ -235,11 +262,12 @@ export function createEmailButtonOutline(
 	url: string,
 	primaryColor = DEFAULT_PRIMARY_COLOR,
 ): string {
+	const validatedColor = validateColor(primaryColor, DEFAULT_PRIMARY_COLOR);
 	return `
     <table role="presentation" cellpadding="0" cellspacing="0" width="100%" style="margin: 24px 0;">
       <tr>
         <td align="center">
-          <a href="${escapeHtml(url)}" style="background-color: transparent; border: 2px solid ${primaryColor}; border-radius: 8px; color: ${primaryColor}; display: inline-block; font-family: 'Segoe UI', Tahoma, Geneva, Verdana, sans-serif; font-size: 16px; font-weight: 600; line-height: 1; padding: 12px 26px; text-align: center; text-decoration: none;">
+          <a href="${escapeHtml(url)}" style="background-color: transparent; border: 2px solid ${validatedColor}; border-radius: 8px; color: ${validatedColor}; display: inline-block; font-family: 'Segoe UI', Tahoma, Geneva, Verdana, sans-serif; font-size: 16px; font-weight: 600; line-height: 1; padding: 12px 26px; text-align: center; text-decoration: none;">
             ${escapeHtml(text)}
           </a>
         </td>

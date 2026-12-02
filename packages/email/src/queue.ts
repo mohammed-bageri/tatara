@@ -269,14 +269,20 @@ export function createEmailQueue(options: EmailQueueOptions) {
 		try {
 			const reason = await options.suppressions?.reason(job.orgId, job.recipient);
 			if (reason) {
-				await store.update(job.id, {
-					status: "cancelled",
-					lastError: `suppressed: ${reason}`,
-					processedAt: at,
-					updatedAt: at,
-					claimedUntil: null,
-				});
-				return;
+				// "unsubscribed" only blocks marketing emails (those with an unsubscribe link);
+				// bounces and complaints block everything
+				const shouldBlock =
+					reason === "bounced" || reason === "complained" || job.unsubscribeLink;
+				if (shouldBlock) {
+					await store.update(job.id, {
+						status: "cancelled",
+						lastError: `suppressed: ${reason}`,
+						processedAt: at,
+						updatedAt: at,
+						claimedUntil: null,
+					});
+					return;
+				}
 			}
 			let unsubscribeUrl: string | undefined;
 			let headers: Record<string, string> | undefined;
@@ -306,26 +312,35 @@ export function createEmailQueue(options: EmailQueueOptions) {
 				...(headers ? { headers } : {}),
 				variables: { [jobIdVariable]: job.id },
 			});
-			await store.update(job.id, {
-				status: "sent",
-				attempts: job.attempts + 1,
-				processedAt: at,
-				updatedAt: at,
-				claimedUntil: null,
-			});
-			await store.log({
-				orgId: job.orgId,
-				jobId: job.id,
-				templateKey: job.templateKey,
-				recipient: job.recipient,
-				subject,
-				status: "sent",
-				providerMessageId: sent.id,
-				variablesHash: hashVariables(job.variables),
-				errorMessage: null,
-				sentAt: at,
-			});
-			logger.info({ jobId: job.id, templateKey: job.templateKey }, "email sent");
+			// Bookkeeping after successful send is outside the retry path:
+			// A DB error here must not re-queue an already-sent email.
+			try {
+				await store.update(job.id, {
+					status: "sent",
+					attempts: job.attempts + 1,
+					processedAt: at,
+					updatedAt: at,
+					claimedUntil: null,
+				});
+				await store.log({
+					orgId: job.orgId,
+					jobId: job.id,
+					templateKey: job.templateKey,
+					recipient: job.recipient,
+					subject,
+					status: "sent",
+					providerMessageId: sent.id,
+					variablesHash: hashVariables(job.variables),
+					errorMessage: null,
+					sentAt: at,
+				});
+				logger.info({ jobId: job.id, templateKey: job.templateKey }, "email sent");
+			} catch (bookkeepingError) {
+				logger.error(
+					{ jobId: job.id, err: bookkeepingError },
+					"email sent but bookkeeping failed",
+				);
+			}
 		} catch (error) {
 			const message = error instanceof Error ? error.message : String(error);
 			const attempts = job.attempts + 1;
@@ -415,6 +430,12 @@ export function createEmailQueue(options: EmailQueueOptions) {
 				let failed = 0;
 				for (const job of jobs) {
 					try {
+						// Renew the lease before each job to prevent expiration on slow batches
+						const renewedLeaseUntil = new Date(now().getTime() + leaseMs);
+						await store.update(job.id, {
+							claimedUntil: renewedLeaseUntil,
+							updatedAt: now(),
+						});
 						await send(job);
 						processed++;
 					} catch {

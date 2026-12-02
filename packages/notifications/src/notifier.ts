@@ -192,7 +192,7 @@ export function createNotifier<Names extends object = Record<string, unknown>>(
 				orgId: input.orgId,
 				to: input.to,
 				notification: def.name,
-				data: input.data,
+				data: parsed.data, // Use parsed/validated value so types like Date survive JSON serialization
 				...(input.channels ? { channels: [...input.channels] } : {}),
 				key: input.idempotencyKey ?? randomUUID(),
 			},
