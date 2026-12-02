@@ -113,5 +113,13 @@ export function postgresStore(db: Queryable): CacheStore {
 			);
 			return Number(rows[0]?.value);
 		},
+		async ttl(key) {
+			const { rows } = await query(
+				`select ceil(extract(epoch from (expires_at - now())) * 1000)::bigint as ms
+				 from ${TABLE} where key = $1 and expires_at is not null and ${LIVE}`,
+				[key],
+			);
+			return rows[0] ? Math.max(0, Number(rows[0].ms)) : null;
+		},
 	};
 }

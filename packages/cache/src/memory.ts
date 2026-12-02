@@ -73,5 +73,9 @@ export function memoryStore(): CacheStore {
 				entry.expiresAt = Date.now() + ttlMs;
 			return next;
 		},
+		async ttl(key) {
+			const expiresAt = live(key)?.expiresAt;
+			return typeof expiresAt === "number" ? expiresAt - Date.now() : null;
+		},
 	};
 }

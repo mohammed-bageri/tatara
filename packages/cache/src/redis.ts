@@ -7,7 +7,10 @@ return v`;
 const DEL_IF_EQUALS = `if redis.call("get", KEYS[1]) == ARGV[1] then return redis.call("del", KEYS[1]) else return 0 end`;
 const EXTEND_IF_EQUALS = `if redis.call("get", KEYS[1]) == ARGV[1] then return redis.call("pexpire", KEYS[1], ARGV[2]) else return 0 end`;
 
-type RedisClient = Pick<Redis, "get" | "set" | "getdel" | "del" | "unlink" | "eval" | "scanStream">;
+type RedisClient = Pick<
+	Redis,
+	"get" | "set" | "getdel" | "del" | "unlink" | "eval" | "scanStream" | "pttl"
+>;
 
 /** Redis glob characters in a prefix match literally. */
 const escapeGlob = (text: string) => text.replace(/[*?[\]\\]/g, "\\$&");
@@ -49,6 +52,11 @@ export function redisStore(redis: RedisClient | (() => RedisClient)): CacheStore
 		},
 		async increment(key, by, ttlMs) {
 			return Number(await client().eval(INCREMENT, 1, key, by, ttlMs ?? 0));
+		},
+		async ttl(key) {
+			// -2: missing, -1: no expiry
+			const ms = await client().pttl(key);
+			return ms < 0 ? null : ms;
 		},
 	};
 }

@@ -15,6 +15,8 @@ export interface Cache {
 	delPrefix(prefix: string): Promise<number>;
 	/** a counter; `ttlMs` starts its window when it is created (fixed-window rate limits) */
 	increment(key: string, options?: { by?: number; ttlMs?: number }): Promise<number>;
+	/** milliseconds until the key expires (a counter's window resets); null when missing or no expiry */
+	ttl(key: string): Promise<number | null>;
 	/** the cached value, else `fn()` cached for `ttlMs`; a failing store falls back to `fn()` */
 	wrap<T>(key: string, ttlMs: number, fn: () => Promise<T>): Promise<T>;
 	/**
@@ -79,6 +81,9 @@ export function createCache(store: CacheStore, options: CacheOptions = {}): Cach
 			if (!Number.isSafeInteger(by))
 				throw new Error(`Cache increments are whole numbers, got ${by}`);
 			return store.increment(k(key), by, assertTtl(opts?.ttlMs));
+		},
+		async ttl(key) {
+			return store.ttl(k(key));
 		},
 		async wrap(key, ttlMs, fn) {
 			assertTtl(ttlMs);
