@@ -136,12 +136,14 @@ export function createRealtime(options: RealtimeOptions) {
 	/** every Redis connection this instance opened, so close() and health() see them all */
 	const redisClients: Redis[] = [];
 	const socketsByUser = new Map<string, Set<string>>();
-	let shutdownRegistered = false;
-	// close() is idempotent, so an app that calls it in its own shutdown order can keep this hook
-	const registerShutdown = () => {
-		if (shutdownRegistered) return;
-		shutdownRegistered = true;
-		onShutdown("realtime", close);
+	const shutdownRegistered = { drain: false, close: false };
+	// close() is idempotent, so an app that calls it in its own shutdown order can keep these hooks.
+	// Attached, the sockets close in the drain phase, before the HTTP server waits on them; a
+	// publish-only process keeps its Redis connection until the work that publishes has drained.
+	const registerShutdown = (phase: "drain" | "close") => {
+		if (shutdownRegistered[phase]) return;
+		shutdownRegistered[phase] = true;
+		onShutdown("realtime", close, { phase });
 	};
 	const redisClient = (factory: () => Redis) => {
 		const client = factory();
@@ -157,9 +159,10 @@ export function createRealtime(options: RealtimeOptions) {
 		if (io) return Promise.resolve({ emitter: io as unknown as Emitter, flush: done, live: true });
 		const adapter = options.adapter;
 		if (adapter.kind !== "redis") return Promise.resolve(NOWHERE);
-		emitter ??= import("@socket.io/redis-emitter").then(({ Emitter }) => {
+		if (emitter) return emitter;
+		const created = import("@socket.io/redis-emitter").then(({ Emitter }) => {
 			const client = redisClient(adapter.redis);
-			registerShutdown();
+			registerShutdown("close");
 			// the emitter publishes without waiting; a PING on the same connection answers only after
 			// what came before it went out, so a process may exit once a publish resolves
 			return {
@@ -168,7 +171,12 @@ export function createRealtime(options: RealtimeOptions) {
 				live: true,
 			};
 		});
-		return emitter;
+		emitter = created;
+		// a failed import or connection is tried again on the next publish, not cached for good
+		created.catch(() => {
+			if (emitter === created) emitter = undefined;
+		});
+		return created;
 	};
 	const publishTimeoutMs = options.publishTimeoutMs ?? 1000;
 	// Bound a wait; the timer is cleared either way so publishes leave nothing behind.
@@ -321,7 +329,7 @@ export function createRealtime(options: RealtimeOptions) {
 		// after an await on purpose: @tatara/http registers its server's hook right after onServer
 		// returns, and hooks run last-registered first, so the sockets close before the server waits
 		// on them
-		registerShutdown();
+		registerShutdown("drain");
 		const path = options.path ?? "/realtime";
 		const server_ = new Server(server, {
 			path,
