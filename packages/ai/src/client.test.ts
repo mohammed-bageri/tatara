@@ -355,7 +355,7 @@ describe("generateJson", () => {
 
 describe("embed", () => {
 	it("embeds with the default provider and reports the model", async () => {
-		const res = await make().embed(["ab", "c"], { dimensions: 768 });
+		const res = await make().embed(["ab", "c"], { dimensions: 2 });
 		expect(res).toEqual({
 			costUsd: null,
 			embeddings: [
@@ -365,7 +365,7 @@ describe("embed", () => {
 			provider: "a",
 			model: "a-embed",
 		});
-		expect(a.embed).toHaveBeenCalledWith(["ab", "c"], { dimensions: 768 });
+		expect(a.embed).toHaveBeenCalledWith(["ab", "c"], { dimensions: 2 });
 	});
 
 	it("reports usage and its cost", async () => {

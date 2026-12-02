@@ -1,10 +1,39 @@
 import { retry } from "@tatara/core";
-import { AIError, classifyError, isExhaustionError, isTransientError } from "./errors.ts";
+import {
+	AIError,
+	AITimeoutError,
+	classifyError,
+	EmbeddingDimensionError,
+	isExhaustionError,
+	isTransientError,
+} from "./errors.ts";
 import { type GeminiOptions, geminiProvider } from "./gemini.ts";
 import { parseAiJson } from "./json.ts";
 import { type OpenAIOptions, openaiProvider } from "./openai.ts";
 import { DEFAULT_PRICING, estimateCostUsd, type PricingTable } from "./pricing.ts";
-import type { AIFileInput, AIProvider, AIRequest, AIUsage } from "./types.ts";
+import { type AISchema, isStrictCompatible, toJsonSchema, validate } from "./schema.ts";
+import type { AIStream, AIStreamResult } from "./stream.ts";
+import {
+	type AITool,
+	type RunToolsOptions,
+	type RunToolsResult,
+	runToolLoop,
+	toolSpec,
+} from "./tools.ts";
+import type {
+	AIFileInput,
+	AIMessage,
+	AIProvider,
+	AIProviderResult,
+	AIRequest,
+	AIResponseFormat,
+	AIStreamChunk,
+	AIToolCall,
+	AIToolChoice,
+	AIUsage,
+} from "./types.ts";
+
+export type { AISchema } from "./schema.ts";
 
 /** pino's `logger.warn(obj, msg)` fits. */
 export interface AILogger {
@@ -18,6 +47,24 @@ export interface AIProviders {
 	[name: string]: GeminiOptions | OpenAIOptions | AIProvider | undefined;
 }
 
+/**
+ * `interactive`: one quick retry, for a user waiting on the answer. `batch`: 1s/2s/4s, the
+ * default. `none`: no retry.
+ */
+export type RetryProfile = "interactive" | "batch" | "none";
+
+/** A profile, or the waits in milliseconds before each retry of a network error or 5xx. */
+export type RetryOption = RetryProfile | readonly number[];
+
+export const RETRY_PROFILES: Readonly<Record<RetryProfile, readonly number[]>> = Object.freeze({
+	interactive: Object.freeze([500]),
+	batch: Object.freeze([1000, 2000, 4000]),
+	none: Object.freeze([]),
+});
+
+const delaysOf = (retry: RetryOption): readonly number[] =>
+	typeof retry === "string" ? RETRY_PROFILES[retry] : retry;
+
 export interface AIConfig<P extends AIProviders> {
 	providers: P;
 	default: ProviderName<P>;
@@ -25,8 +72,8 @@ export interface AIConfig<P extends AIProviders> {
 	fallback?: ProviderName<P> | undefined;
 	/** How long a provider that hit an exhaustion error is tried last. Default 60s; 0 disables. */
 	cooldownMs?: number;
-	/** Waits before retrying a network error or 5xx on the same provider. Default [1000, 2000, 4000]. */
-	retryDelaysMs?: readonly number[];
+	/** Retries of a network error or 5xx on the same provider. Default "batch" (1s, 2s, 4s). */
+	retryDelaysMs?: RetryOption;
 	logger: AILogger;
 	/** Merged over DEFAULT_PRICING */
 	pricing?: PricingTable;
@@ -39,6 +86,8 @@ export interface GenerateOptions<N extends string = string> {
 	provider?: N;
 	system?: string;
 	jsonMode?: boolean;
+	/** A JSON Schema the reply must follow; `generateJson` sets it from a zod schema */
+	responseFormat?: AIResponseFormat;
 	file?: AIFileInput;
 	/** Applies to the first provider only; a fallback uses its own default model */
 	model?: string;
@@ -47,8 +96,20 @@ export interface GenerateOptions<N extends string = string> {
 	maxTokens?: number;
 	/** Gemini thinking budget in tokens, over the provider's `thinkingBudget`; others ignore it */
 	thinkingBudget?: number;
+	/** Turns after the prompt: earlier answers, tool calls and their results */
+	messages?: AIMessage[];
+	/** Tools the model may ask for; their calls come back in `toolCalls`, unexecuted (see `runTools`) */
+	tools?: readonly AITool[];
+	toolChoice?: AIToolChoice;
 	/** Per-attempt request timeout in milliseconds */
 	timeout?: number;
+	/** Over the client's `retryDelaysMs` for this call */
+	retry?: RetryOption;
+	/**
+	 * Gives up after this long, retries and fallback included, with an AITimeoutError. The call
+	 * is not cancelled: the error's `late` settles with the reply, to record its usage and cost.
+	 */
+	deadlineMs?: number;
 	/** Cancels the call, including retries and the fallback */
 	signal?: AbortSignal;
 }
@@ -63,6 +124,10 @@ export interface AIResponse<N extends string = string> {
 	costUsd: number | null;
 	/** The provider's stop reason as reported, e.g. "STOP" (Gemini) or "stop" (OpenAI) */
 	finishReason?: string;
+	/** Tools the model asked to call, when `tools` were given */
+	toolCalls?: AIToolCall[];
+	/** The provider's record of this turn; pass it back in `AIMessage.providerData` */
+	providerData?: unknown;
 	raw: unknown;
 }
 
@@ -70,16 +135,24 @@ export interface AIJsonResponse<T, N extends string = string> extends AIResponse
 	data: T;
 }
 
-/** zod schemas fit. */
-export interface AISchema<T> {
-	parse(value: unknown): T;
+export interface JsonOptions<N extends string = string>
+	extends Omit<GenerateOptions<N>, "jsonMode" | "responseFormat"> {
+	/**
+	 * Send the schema's JSON Schema (OpenAI `json_schema`, Gemini `responseJsonSchema`). Default
+	 * true; JSON mode is used anyway when the schema has no JSON Schema or the provider can't.
+	 */
+	structured?: boolean;
+	/** The schema's name for OpenAI. Default "response". */
+	schemaName?: string;
 }
 
 export interface EmbedOptions<N extends string = string> {
 	provider?: N;
+	/** Also checked: a vector of another length is an EmbeddingDimensionError */
 	dimensions?: number;
 	/** Per-attempt request timeout in milliseconds */
 	timeout?: number;
+	retry?: RetryOption;
 	/** Cancels the call, including retries */
 	signal?: AbortSignal;
 }
@@ -94,18 +167,26 @@ export interface AIEmbeddings<N extends string = string> {
 
 export interface AI<N extends string = string> {
 	generateText(prompt: string, options?: GenerateOptions<N>): Promise<AIResponse<N>>;
-	/** JSON mode on; parses (tolerating fences and prose) and validates with `schema` when given */
+	/**
+	 * JSON mode on (with the schema's JSON Schema when it has one); parses (tolerating fences and
+	 * prose) and validates with `schema` when given
+	 */
 	generateJson<T = unknown>(
 		prompt: string,
 		schema?: AISchema<T>,
-		options?: Omit<GenerateOptions<N>, "jsonMode">,
+		options?: JsonOptions<N>,
 	): Promise<AIJsonResponse<T, N>>;
+	/**
+	 * Text deltas as they arrive; `result` has the whole reply, usage and cost. Retries and the
+	 * fallback apply until the first delta. Cancel with `signal` or `abort()`.
+	 */
+	stream(prompt: string, options?: Omit<GenerateOptions<N>, "deadlineMs">): AIStream<N>;
+	/** Calls the model, runs the tools it asks for and feeds the results back, up to `maxSteps` */
+	runTools(prompt: string, options: RunToolsOptions<N>): Promise<RunToolsResult<N>>;
 	/** No fallback: vectors from different models are not comparable */
 	embed(texts: string[], options?: EmbedOptions<N>): Promise<AIEmbeddings<N>>;
 	resetCooldowns(): void;
 }
-
-const DEFAULT_RETRY_DELAYS = [1000, 2000, 4000];
 
 function isProvider(value: unknown): value is AIProvider {
 	return typeof (value as AIProvider | undefined)?.generate === "function";
@@ -120,6 +201,16 @@ function build(name: string, value: GeminiOptions | OpenAIOptions | AIProvider):
 	);
 }
 
+/** One `generate` reply as a stream, for providers without `stream`. */
+async function* generateAsStream(
+	provider: AIProvider,
+	request: AIRequest,
+): AsyncIterable<AIStreamChunk> {
+	const { text, ...rest } = await provider.generate(request);
+	if (text) yield { type: "text", text };
+	yield { type: "finish", ...rest };
+}
+
 export function createAI<const P extends AIProviders>(config: AIConfig<P>): AI<ProviderName<P>> {
 	type N = ProviderName<P>;
 	const providers = new Map<string, AIProvider>();
@@ -132,7 +223,7 @@ export function createAI<const P extends AIProviders>(config: AIConfig<P>): AI<P
 		}
 	}
 	const cooldownMs = config.cooldownMs ?? 60_000;
-	const retryDelays = config.retryDelaysMs ?? DEFAULT_RETRY_DELAYS;
+	const defaultDelays = delaysOf(config.retryDelaysMs ?? "batch");
 	const pricing: PricingTable = { ...DEFAULT_PRICING, ...config.pricing };
 	// per instance, in memory: each process learns on its own, at worst one wasted probe per window
 	const cooldownUntil = new Map<string, number>();
@@ -162,11 +253,24 @@ export function createAI<const P extends AIProviders>(config: AIConfig<P>): AI<P
 		return provider;
 	};
 
+	const cost = (model: string | undefined, usage: AIUsage | undefined) =>
+		usage ? estimateCostUsd(pricing, model, usage.promptTokens, usage.completionTokens) : null;
+
+	const classify = (name: string, provider: AIProvider, error: unknown): AIError => {
+		const classified =
+			error instanceof AIError
+				? error
+				: (provider.classifyError?.(error) ?? classifyError(error, provider.label ?? name));
+		classified.provider ??= name;
+		return classified;
+	};
+
 	async function attempt<T>(
 		name: string,
 		provider: AIProvider,
 		fn: () => Promise<T>,
-		signal?: AbortSignal,
+		signal: AbortSignal | undefined,
+		retryDelays: readonly number[],
 	): Promise<T> {
 		let error: unknown;
 		try {
@@ -180,18 +284,15 @@ export function createAI<const P extends AIProviders>(config: AIConfig<P>): AI<P
 			if (signal?.aborted) throw signal.reason;
 			error = e;
 		}
-		const classified =
-			error instanceof AIError
-				? error
-				: (provider.classifyError?.(error) ?? classifyError(error, provider.label ?? name));
-		classified.provider ??= name;
-		throw classified;
+		throw classify(name, provider, error);
 	}
 
-	async function generateText(
+	/** Runs `call` down the provider chain: the first, then the fallback on exhaustion. */
+	async function withFallback<T>(
+		options: GenerateOptions<N>,
+		call: (name: string, provider: AIProvider, request: AIRequest) => Promise<T>,
 		prompt: string,
-		options: GenerateOptions<N> = {},
-	): Promise<AIResponse<N>> {
+	): Promise<T> {
 		const first: string = options.provider ?? config.default;
 		usable(first);
 		const chain = [first];
@@ -202,35 +303,15 @@ export function createAI<const P extends AIProviders>(config: AIConfig<P>): AI<P
 		// a cooling provider goes last, kept as a last resort
 		const ordered = [...chain.filter((p) => !inCooldown(p)), ...chain.filter((p) => inCooldown(p))];
 
-		const { provider: _, model, ...rest } = options;
+		const { provider: _, model, tools, retry: _retry, deadlineMs: _deadline, ...rest } = options;
+		const specs = tools?.length ? tools.map(toolSpec) : undefined;
 		for (let i = 0; i < ordered.length; i++) {
 			const name = ordered[i] as string;
 			const provider = providers.get(name) as AIProvider;
-			const request: AIRequest = { ...rest, prompt };
+			const request: AIRequest = { ...rest, prompt, ...(specs ? { tools: specs } : {}) };
 			if (model !== undefined && name === first) request.model = model;
 			try {
-				const result = await attempt(
-					name,
-					provider,
-					() => provider.generate(request),
-					options.signal,
-				);
-				return {
-					text: result.text,
-					provider: name as N,
-					model: result.model,
-					...(result.finishReason === undefined ? {} : { finishReason: result.finishReason }),
-					...(result.usage ? { usage: result.usage } : {}),
-					costUsd: result.usage
-						? estimateCostUsd(
-								pricing,
-								result.model,
-								result.usage.promptTokens,
-								result.usage.completionTokens,
-							)
-						: null,
-					raw: result.raw,
-				};
+				return await call(name, provider, request);
 			} catch (error) {
 				const next = ordered[i + 1];
 				if (!isExhaustionError(error)) throw error;
@@ -245,16 +326,86 @@ export function createAI<const P extends AIProviders>(config: AIConfig<P>): AI<P
 		throw new Error("unreachable");
 	}
 
+	function response(name: string, result: Omit<AIProviderResult, "text">, text: string) {
+		return {
+			text,
+			provider: name as N,
+			model: result.model,
+			...(result.finishReason === undefined ? {} : { finishReason: result.finishReason }),
+			...(result.usage ? { usage: result.usage } : {}),
+			...(result.toolCalls?.length ? { toolCalls: result.toolCalls } : {}),
+			...(result.providerData === undefined ? {} : { providerData: result.providerData }),
+			costUsd: cost(result.model, result.usage),
+			raw: result.raw,
+		} satisfies AIResponse<N>;
+	}
+
+	function generateOnce(prompt: string, options: GenerateOptions<N>): Promise<AIResponse<N>> {
+		const delays = options.retry === undefined ? defaultDelays : delaysOf(options.retry);
+		return withFallback(
+			options,
+			async (name, provider, request) => {
+				const result = await attempt(
+					name,
+					provider,
+					() => provider.generate(request),
+					options.signal,
+					delays,
+				);
+				return response(name, result, result.text);
+			},
+			prompt,
+		);
+	}
+
+	async function generateText(
+		prompt: string,
+		options: GenerateOptions<N> = {},
+	): Promise<AIResponse<N>> {
+		const work = generateOnce(prompt, options);
+		const deadlineMs = options.deadlineMs;
+		if (deadlineMs === undefined) return work;
+		let timer: NodeJS.Timeout | undefined;
+		const deadline = new Promise<never>((_, reject) => {
+			timer = setTimeout(
+				() =>
+					reject(
+						new AITimeoutError(deadlineMs, work, (options.provider ?? config.default) as string),
+					),
+				deadlineMs,
+			);
+		});
+		try {
+			return await Promise.race([work, deadline]);
+		} finally {
+			clearTimeout(timer);
+		}
+	}
+
 	async function generateJson<T>(
 		prompt: string,
 		schema?: AISchema<T>,
-		options: Omit<GenerateOptions<N>, "jsonMode"> = {},
+		options: JsonOptions<N> = {},
 	): Promise<AIJsonResponse<T, N>> {
-		const response = await generateText(prompt, { ...options, jsonMode: true });
+		const { structured = true, schemaName = "response", ...rest } = options;
+		const json = structured && schema ? toJsonSchema(schema) : undefined;
+		const response = await generateText(prompt, {
+			...rest,
+			jsonMode: true,
+			...(json
+				? {
+						responseFormat: {
+							name: schemaName,
+							schema: json,
+							strict: isStrictCompatible(json),
+						},
+					}
+				: {}),
+		});
 		let data: T;
 		try {
 			const parsed = parseAiJson<unknown>(response.text);
-			data = schema ? schema.parse(parsed) : (parsed as T);
+			data = schema ? await validate(schema, parsed) : (parsed as T);
 		} catch (cause) {
 			throw new AIError("AI response was not the expected JSON", "INVALID_RESPONSE", {
 				provider: response.provider,
@@ -264,6 +415,110 @@ export function createAI<const P extends AIProviders>(config: AIConfig<P>): AI<P
 			});
 		}
 		return { ...response, data };
+	}
+
+	function stream(
+		prompt: string,
+		options: Omit<GenerateOptions<N>, "deadlineMs"> = {},
+	): AIStream<N> {
+		const controller = new AbortController();
+		const signal = options.signal
+			? AbortSignal.any([options.signal, controller.signal])
+			: controller.signal;
+		const delays = options.retry === undefined ? defaultDelays : delaysOf(options.retry);
+		let settle!: { resolve(r: AIStreamResult<N>): void; reject(e: unknown): void };
+		const result = new Promise<AIStreamResult<N>>((resolve, reject) => {
+			settle = { resolve, reject };
+		});
+		result.catch(() => {});
+
+		async function* run(): AsyncGenerator<string, void, undefined> {
+			let finished = false;
+			try {
+				const { name, provider, iterator, first } = await withFallback(
+					{ ...options, signal },
+					(name, provider, request) =>
+						attempt(
+							name,
+							provider,
+							async () => {
+								const iterator = (provider.stream?.(request) ??
+									generateAsStream(provider, request))[Symbol.asyncIterator]();
+								return { name, provider, iterator, first: await iterator.next() };
+							},
+							signal,
+							delays,
+						),
+					prompt,
+				);
+				let text = "";
+				let next = first;
+				try {
+					while (!next.done) {
+						const chunk = next.value;
+						if (chunk.type === "text") {
+							text += chunk.text;
+							yield chunk.text;
+						} else {
+							settle.resolve(response(name, chunk, text));
+							finished = true;
+						}
+						if (signal.aborted) throw signal.reason;
+						next = await iterator.next();
+					}
+				} catch (error) {
+					if (signal.aborted) throw signal.reason;
+					throw classify(name, provider, error);
+				} finally {
+					await iterator.return?.();
+				}
+				if (!finished) {
+					throw classify(
+						name,
+						provider,
+						new AIError("AI stream ended without finishing", "INVALID_RESPONSE"),
+					);
+				}
+			} catch (error) {
+				settle.reject(error);
+				throw error;
+			} finally {
+				// the consumer stopped early: cancel the provider's request
+				if (!finished) {
+					controller.abort(new Error("AI stream closed before it finished"));
+					settle.reject(signal.reason);
+				}
+			}
+		}
+
+		let started = false;
+		const generator = run();
+		const start = () => {
+			if (started) throw new Error("@tatara/ai: a stream can be read once");
+			started = true;
+			return generator;
+		};
+		return {
+			[Symbol.asyncIterator]: start,
+			get result() {
+				// read without iterating: drain it so `result` still settles
+				if (!started) {
+					void (async () => {
+						for await (const _ of start()) {
+							// draining
+						}
+					})().catch(() => {});
+				}
+				return result;
+			},
+			abort(reason?: unknown) {
+				controller.abort(reason ?? new Error("AI stream aborted"));
+			},
+		};
+	}
+
+	async function runTools(prompt: string, options: RunToolsOptions<N>): Promise<RunToolsResult<N>> {
+		return runToolLoop((messages, opts) => generateText(prompt, { ...opts, messages }), options);
 	}
 
 	async function embed(texts: string[], options: EmbedOptions<N> = {}): Promise<AIEmbeddings<N>> {
@@ -278,19 +533,34 @@ export function createAI<const P extends AIProviders>(config: AIConfig<P>): AI<P
 				provider: name,
 			});
 		}
-		const { provider: _, ...request } = options;
+		const { provider: _, retry, ...request } = options;
+		const delays = retry === undefined ? defaultDelays : delaysOf(retry);
 		const { embeddings, usage } = await attempt(
 			name,
 			provider,
 			() => embedFn(texts, request),
 			options.signal,
+			delays,
 		);
 		const costUsd =
 			usage && model
 				? estimateCostUsd(pricing, model, usage.promptTokens, usage.completionTokens)
 				: null;
+		const expected = options.dimensions ?? provider.embeddingDimensions;
+		const wrong =
+			expected === undefined ? undefined : embeddings.find((v) => v.length !== expected);
+		if (expected !== undefined && wrong) {
+			throw new EmbeddingDimensionError(expected, wrong.length, { provider: name, usage, costUsd });
+		}
 		return { ...result, embeddings, ...(usage ? { usage } : {}), costUsd };
 	}
 
-	return { generateText, generateJson, embed, resetCooldowns: () => cooldownUntil.clear() };
+	return {
+		generateText,
+		generateJson,
+		stream,
+		runTools,
+		embed,
+		resetCooldowns: () => cooldownUntil.clear(),
+	};
 }

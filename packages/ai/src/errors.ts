@@ -8,6 +8,8 @@ export type AIErrorCode =
 	| "INVALID_API_KEY"
 	| "INVALID_RESPONSE"
 	| "MAX_TOKENS"
+	| "TIMEOUT"
+	| "DIMENSION_MISMATCH"
 	| "AI_ERROR";
 
 /**
@@ -24,6 +26,8 @@ const KINDS: Record<AIErrorCode, AIErrorKind> = {
 	INVALID_API_KEY: "auth",
 	INVALID_RESPONSE: "other",
 	MAX_TOKENS: "other",
+	TIMEOUT: "other",
+	DIMENSION_MISMATCH: "other",
 	AI_ERROR: "other",
 };
 
@@ -35,6 +39,8 @@ const STATUS: Record<AIErrorCode, number> = {
 	INVALID_API_KEY: 500,
 	INVALID_RESPONSE: 502,
 	MAX_TOKENS: 400,
+	TIMEOUT: 504,
+	DIMENSION_MISMATCH: 502,
 	AI_ERROR: 503,
 };
 
@@ -70,6 +76,45 @@ export class AIError extends Error {
 	get kind(): AIErrorKind {
 		return KINDS[this.code];
 	}
+}
+
+/**
+ * The call passed its `deadlineMs`. It was not cancelled: `late` settles with the reply (or the
+ * error) when it arrives, so its usage and cost can still be recorded.
+ */
+export class AITimeoutError<R = unknown> extends AIError {
+	readonly deadlineMs: number;
+	readonly late: Promise<R>;
+
+	constructor(deadlineMs: number, late: Promise<R>, provider?: string) {
+		super(`AI call passed its ${deadlineMs} ms deadline`, "TIMEOUT", { provider });
+		this.name = "AITimeoutError";
+		this.deadlineMs = deadlineMs;
+		// nobody may ever read `late`: its rejection must not be unhandled
+		late.catch(() => {});
+		this.late = late;
+	}
+}
+
+/** A vector whose length is not the one asked for (or not the other vector's). */
+export class EmbeddingDimensionError extends AIError {
+	readonly expected: number;
+	readonly actual: number;
+
+	constructor(expected: number, actual: number, options: AIErrorOptions = {}) {
+		super(
+			`AI embedding has ${actual} dimensions where ${expected} were expected`,
+			"DIMENSION_MISMATCH",
+			options,
+		);
+		this.name = "EmbeddingDimensionError";
+		this.expected = expected;
+		this.actual = actual;
+	}
+}
+
+export function isTimeoutError(error: unknown): error is AITimeoutError {
+	return error instanceof AITimeoutError;
 }
 
 export function isAIError(error: unknown, code?: AIErrorCode): error is AIError {
