@@ -1,6 +1,7 @@
 import pg from "pg";
 
 const MIGRATION_TABLES = ["__drizzle_migrations", "_prisma_migrations"];
+const LOCK_NOT_AVAILABLE = "55P03";
 
 function databaseName(url: string): string {
 	return decodeURIComponent(new URL(url).pathname.slice(1));
@@ -52,11 +53,18 @@ export async function truncateAllTables(url: string): Promise<void> {
 }
 
 /** The command ledger in `tatara.command_runs`: which "once" commands this database has run. */
-export function commandLedger(url: string): {
+export function commandLedger(
+	url: string,
+	options: {
+		/** how long `exclusive` waits for another deploy to finish (default 10 min, as on MySQL) */
+		lockTimeoutMs?: number;
+	} = {},
+): {
 	completed(): Promise<Set<string>>;
 	record(run: { name: string; phase: "deploy" | "once"; durationMs: number }): Promise<void>;
 	exclusive<T>(fn: () => Promise<T>): Promise<T>;
 } {
+	const lockTimeoutMs = Math.max(1, Math.floor(options.lockTimeoutMs ?? 600_000));
 	const ensure = (client: pg.Client) =>
 		client
 			.query("create schema if not exists tatara")
@@ -69,7 +77,14 @@ export function commandLedger(url: string): {
 		// a session advisory lock on its own connection, held while the deploy runs
 		exclusive: (fn) =>
 			withClient(url, async (client) => {
-				await client.query("select pg_advisory_lock(hashtext('tatara:deploy'))");
+				await client.query(`set lock_timeout = ${lockTimeoutMs}`);
+				try {
+					await client.query("select pg_advisory_lock(hashtext('tatara:deploy'))");
+				} catch (error) {
+					if ((error as { code?: string }).code === LOCK_NOT_AVAILABLE)
+						throw new Error("another deploy is still running", { cause: error });
+					throw error;
+				}
 				try {
 					return await fn();
 				} finally {

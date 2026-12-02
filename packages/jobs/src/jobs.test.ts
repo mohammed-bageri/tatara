@@ -1,4 +1,5 @@
 import { randomUUID } from "node:crypto";
+import { Queue, Worker } from "bullmq";
 import { Redis } from "ioredis";
 import { Kafka, logLevel } from "kafkajs";
 import pg from "pg";
@@ -287,6 +288,72 @@ describe.skipIf(!KAFKA_BROKERS)("the kafka driver with executor", () => {
 		).rejects.toThrow(
 			/Kafka driver can't enqueue inside a transaction; use the Postgres driver or enqueue after commit/,
 		);
+	});
+});
+
+describe.skipIf(!REDIS_URL)("the bullmq driver with a job that keeps stalling", () => {
+	it("dead-letters it instead of leaving it in BullMQ's failed set", {
+		timeout: 20_000,
+	}, async () => {
+		const c = consumers();
+		const redis = new Redis(REDIS_URL as string, { maxRetriesPerRequest: null });
+		closers.push(() => redis.quit());
+		const name = `t-${randomUUID()}`;
+		const driver = bullmqDriver({
+			name,
+			prefix: "tatara-test",
+			redis: () => redis,
+			worker: { lockDuration: 300, stalledInterval: 200, maxStalledCount: 0 },
+		});
+		await createJobs({ driver, consumers: c.list }).enqueue("notes.flaky", { n: 7 });
+		// a worker that takes the job and dies with it: its lock lapses and is never renewed
+		const doomed = new Worker(name, null, {
+			connection: redis.duplicate(),
+			prefix: "tatara-test",
+			lockDuration: 300,
+		});
+		closers.push(() => doomed.close(true));
+		expect(await doomed.getNextJob("dead-worker-token")).toBeTruthy();
+		const stop = await startWorker({ driver, consumers: c.list, concurrency: 1, logger });
+		onTestFinished(stop);
+		await until(() => c.deadLetters.length === 1);
+		expect(c.deadLetters[0]?.data).toEqual({ n: 7 });
+		expect(c.seen).toEqual([]);
+		const deadQueue = new Queue(`${name}-dead`, { connection: redis, prefix: "tatara-test" });
+		closers.push(() => deadQueue.close());
+		expect(await deadQueue.getJobCounts("waiting")).toEqual({ waiting: 1 });
+	});
+});
+
+describe("the inline driver with a consumer loader that fails", () => {
+	it("drains, dead-letters the job and loads again on the next send", async () => {
+		const c = consumers();
+		let calls = 0;
+		const driver = inlineDriver({
+			consumers: async () => {
+				if (calls++ === 0) throw new Error("import failed");
+				return c.list;
+			},
+			logger,
+		});
+		const job = (id: string) => ({
+			job: {
+				id,
+				topic: "notes.created",
+				data: { noteId: id },
+				orgId: null,
+				attempt: 1,
+				maxAttempts: 3,
+				enqueuedAt: new Date().toISOString(),
+			},
+			delayMs: 0,
+		});
+		await driver.send([job("first")]);
+		await driver.drain();
+		expect(driver.dead.map((j) => j.id)).toEqual(["first"]);
+		await driver.send([job("second")]);
+		await driver.drain();
+		expect(c.seen.map((s) => s.data)).toEqual([{ noteId: "second" }]);
 	});
 });
 

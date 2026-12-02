@@ -260,11 +260,12 @@ export function createEvents<
 		  ) => Promise<string>)
 		| undefined;
 
-	// without jobs there is no broker to hang, so only the enqueue is bounded
-	function publishOne(event: { id: string; orgId: string | null }): Promise<unknown> {
-		if (!enqueue) return dispatch(event.id);
+	function publishOne(
+		event: { id: string; orgId: string | null },
+		send: NonNullable<typeof enqueue>,
+	): Promise<unknown> {
 		return withTimeout(
-			() => enqueue(EVENTS_TOPIC, { eventId: event.id }, { orgId: event.orgId }),
+			() => send(EVENTS_TOPIC, { eventId: event.id }, { orgId: event.orgId }),
 			publishTimeoutMs,
 		);
 	}
@@ -274,15 +275,31 @@ export function createEvents<
 	 * marked before the transaction commits. The batch stops at the first failure (the broker will
 	 * most likely fail the rest too); the rest wait for the next sweep. An event can be published
 	 * twice (a timed-out publish may still land), never lost; dispatch dedupes per subscriber.
+	 * Without jobs, the events are dispatched in this process once the batch has committed: the
+	 * subscribers' work never runs inside the relay's transaction or holds its row locks. A dispatch
+	 * that fails then leaves the reconcile sweep to create the deliveries it missed.
 	 */
 	async function relay(input: { ids?: readonly string[]; limit?: number } = {}): Promise<number> {
 		if (input.ids && input.ids.length === 0) return 0;
 		const limit = input.limit ?? input.ids?.length ?? 200;
+		if (!enqueue) {
+			let marked: string[] = [];
+			const count = await store.relayBatch({ ids: input.ids, limit, now: now() }, async (batch) => {
+				marked = batch.map((event) => event.id);
+				return marked;
+			});
+			for (const eventId of marked) {
+				await dispatch(eventId).catch((err: unknown) =>
+					logger.error({ err, eventId }, "event dispatch failed; the reconcile sweep retries"),
+				);
+			}
+			return count;
+		}
 		return store.relayBatch({ ids: input.ids, limit, now: now() }, async (batch) => {
 			const succeeded: string[] = [];
 			for (const event of batch) {
 				try {
-					await publishOne(event);
+					await publishOne(event, enqueue);
 					succeeded.push(event.id);
 					fastPathPausedUntil = 0;
 				} catch (err) {
@@ -361,11 +378,30 @@ export function createEvents<
 		sub: Subscriber,
 		event: EventRecord,
 	): Promise<void> {
+		const renew = store.renewDelivery
+			? setInterval(
+					() => {
+						store
+							.renewDelivery?.(claim, now())
+							.catch((err: unknown) =>
+								logger.warn(
+									{ err, eventId: event.id, subscriber: sub.name },
+									"could not renew an event delivery's claim",
+								),
+							);
+					},
+					Math.max(50, Math.floor(staleClaimMs / 3)),
+				)
+			: undefined;
 		try {
-			await sub.handle(event, {
-				logger: logger.child({ subscriber: sub.name, eventId: event.id }),
-				attempt: attempts + 1,
-			});
+			try {
+				await sub.handle(event, {
+					logger: logger.child({ subscriber: sub.name, eventId: event.id }),
+					attempt: attempts + 1,
+				});
+			} finally {
+				clearInterval(renew);
+			}
 			await store.settleDelivery(claim, {
 				status: "done",
 				attempts: attempts + 1,

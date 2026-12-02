@@ -32,7 +32,6 @@ export function memoryEventStore(): MemoryEventStore {
 
 	const isDue = (d: StoredDelivery, { now, staleBefore }: DueFilter) =>
 		(d.status === "failed" && d.nextAttemptAt <= now) ||
-		(d.status === "pending" && d.createdAt < staleBefore) ||
 		(d.status === "running" && d.claimedAt !== null && d.claimedAt < staleBefore);
 
 	const publicDelivery = ({ claimToken: _, ...d }: StoredDelivery): Delivery => ({ ...d });
@@ -106,6 +105,10 @@ export function memoryEventStore(): MemoryEventStore {
 			if (!d || !isDue(d, filter)) return null;
 			Object.assign(d, { status: "running", claimedAt: filter.now, claimToken: token });
 			return publicDelivery(d);
+		},
+		async renewDelivery(claim, now) {
+			const d = deliveries.find((x) => x.id === claim.id && x.claimToken === claim.token);
+			if (d) d.claimedAt = now;
 		},
 		async settleDelivery(claim, outcome) {
 			const d = deliveries.find((x) => x.id === claim.id && x.claimToken === claim.token);

@@ -45,8 +45,13 @@ const PARAM = "[A-Za-z0-9_-]{1,128}";
 const SEGMENT = /^[A-Za-z0-9_-]+$/;
 const PARAM_SEGMENT = /^\{([A-Za-z][A-Za-z0-9_]*)\}$/;
 
-/** The params when `channel` matches `pattern`, else null. Params can't hold "." or "|". */
-export function matchChannel(pattern: string, channel: string): Record<string, string> | null {
+const PARAM_VALUE = new RegExp(`^${PARAM}$`);
+// keyed by the app's channel patterns, so it holds no more entries than the app has channels
+const compiled = new Map<string, { regex: RegExp; names: string[] }>();
+
+function compile(pattern: string): { regex: RegExp; names: string[] } {
+	const cached = compiled.get(pattern);
+	if (cached) return cached;
 	const names: string[] = [];
 	const source = pattern
 		.split(/(\{[A-Za-z][A-Za-z0-9_]*\})/)
@@ -57,7 +62,15 @@ export function matchChannel(pattern: string, channel: string): Record<string, s
 			return `(${PARAM})`;
 		})
 		.join("");
-	const match = new RegExp(`^${source}$`).exec(channel);
+	const result = { regex: new RegExp(`^${source}$`), names };
+	compiled.set(pattern, result);
+	return result;
+}
+
+/** The params when `channel` matches `pattern`, else null. Params can't hold "." or "|". */
+export function matchChannel(pattern: string, channel: string): Record<string, string> | null {
+	const { regex, names } = compile(pattern);
+	const match = regex.exec(channel);
 	if (!match) return null;
 	return Object.fromEntries(names.map((name, i) => [name, match[i + 1] as string]));
 }
@@ -66,7 +79,7 @@ export function matchChannel(pattern: string, channel: string): Record<string, s
 export function channelName(pattern: string, params: Record<string, string>): string {
 	return pattern.replace(/\{([A-Za-z][A-Za-z0-9_]*)\}/g, (_, key: string) => {
 		const value = params[key];
-		if (value === undefined || !new RegExp(`^${PARAM}$`).test(value))
+		if (value === undefined || !PARAM_VALUE.test(value))
 			throw new Error(`Channel ${pattern} needs a valid "${key}"`);
 		return value;
 	});

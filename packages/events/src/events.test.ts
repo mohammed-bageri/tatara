@@ -395,9 +395,50 @@ describe("relay", () => {
 		);
 		await vi.waitFor(() => expect(rec.seen).toEqual([id]));
 	});
+
+	it("without jobs, runs the subscribers only after the relay's transaction committed", async () => {
+		const publishedWhenHandled: (Date | null | undefined)[] = [];
+		let store: ReturnType<typeof setup>["store"] | undefined;
+		const sub = defineSubscriber({
+			name: "notes.audit",
+			event: noteCreated.name,
+			async handle(e) {
+				publishedWhenHandled.push(store?.events.find((x) => x.id === e.id)?.publishedAt);
+			},
+		});
+		const ctx = setup([sub], { jobs: undefined });
+		store = ctx.store;
+		const id = await ctx.events.emit(undefined, noteCreated, { payload: { noteId: "n" } });
+		expect(await ctx.events.relay({ ids: [id] })).toBe(1);
+		expect(publishedWhenHandled).toHaveLength(1);
+		expect(publishedWhenHandled[0]).toBeInstanceOf(Date);
+	});
 });
 
 describe("dispatch", () => {
+	it("renews a running delivery's claim, so a slow handler is not retried while it runs", async () => {
+		let runs = 0;
+		const slow = defineSubscriber({
+			name: "notes.slow",
+			event: noteCreated.name,
+			async handle() {
+				runs++;
+				await new Promise((r) => setTimeout(r, 400));
+			},
+		});
+		const { events } = setup([slow], { now: () => new Date(), staleClaimMs: 150 });
+		const id = await events.emit(undefined, noteCreated, { payload: { noteId: "n" } });
+		const running = events.dispatch(id);
+		let retried = 0;
+		for (let i = 0; i < 6; i++) {
+			await new Promise((r) => setTimeout(r, 60));
+			retried += await events.retry();
+		}
+		await running;
+		expect(retried).toBe(0);
+		expect(runs).toBe(1);
+	});
+
 	it("runs each matching subscriber once and isolates a failing one", async () => {
 		const ok = recorder("notes.ok");
 		const failing = recorder("notes.failing");

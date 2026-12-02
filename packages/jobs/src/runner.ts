@@ -40,8 +40,11 @@ function buildConsumerMap(
 	return byTopic;
 }
 
-/** Where a driver takes a job from, and what it hands back to the store. */
-export type JobHandler = (job: JobEnvelope) => Promise<Outcome>;
+/**
+ * Where a driver takes a job from, and what it hands back to the store. `lost`: the broker gave up
+ * on the job without running it (it kept stalling), so it goes straight to the dead-letter path.
+ */
+export type JobHandler = (job: JobEnvelope, options?: { lost?: unknown }) => Promise<Outcome>;
 
 /**
  * Runs one delivery of a job and says what the driver should do next. Every driver uses this, so
@@ -52,7 +55,7 @@ export function jobHandler(
 	logger: CoreLogger,
 ): JobHandler {
 	const byTopic = buildConsumerMap(consumers);
-	return async (job) => {
+	return async (job, options) => {
 		const requestId = job.requestId ?? null;
 		const log = logger.child({
 			jobId: job.id,
@@ -71,6 +74,7 @@ export function jobHandler(
 			}
 			return { status: "dead", error };
 		};
+		if (options?.lost !== undefined) return dead(options.lost);
 		if (!consumer) return dead(new UnknownTopicError(`No consumer for topic "${job.topic}"`));
 		// redelivered past its attempts: the worker died during each one, so stop trying
 		if (job.attempt > (consumer.attempts ?? job.maxAttempts))

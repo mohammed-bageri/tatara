@@ -48,7 +48,7 @@ export function kafkaDriver(options: KafkaDriverOptions): JobDriver {
 			await ensureTopics();
 			const p = options.kafka.producer({ idempotent: true, maxInFlightRequests: 1 });
 			await p.connect();
-			onShutdown("kafka-producer", () => p.disconnect());
+			onShutdown("kafka-producer", () => p.disconnect(), { phase: "close" });
 			return p;
 		})().catch((error) => {
 			producer = undefined;
