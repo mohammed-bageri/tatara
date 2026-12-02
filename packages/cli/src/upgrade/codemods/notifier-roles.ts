@@ -1,4 +1,5 @@
 import type { Codemod } from "../codemods.ts";
+import { regenerateNotifier } from "./notification-routes.ts";
 
 const NOTIFIER = "src/modules/notifications/services/notifier.ts";
 const TEST = "src/modules/notifications/tests/role-recipients.test.ts";
@@ -15,7 +16,7 @@ export const notifierRoles: Codemod = {
 		if (!config.authMethods.includes("orgs")) return;
 		const text = await ctx.read(NOTIFIER).catch(() => undefined);
 		if (text === undefined) return;
-		if (await ctx.baseline.isUnchanged(NOTIFIER, text)) await ctx.regenerate(NOTIFIER);
+		if (await ctx.baseline.isUnchanged(NOTIFIER, text)) await regenerateNotifier(ctx);
 		else
 			ctx.report.notes.push(
 				`In ${NOTIFIER}, recipients.role should check authz roles: \`(await authz.effectivePermissions(who)).roles.includes(role)\` for each member, with who as in recipients.permission. Matching member.role finds nobody now that it is only owner or member.`,

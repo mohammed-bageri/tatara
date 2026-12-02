@@ -83,6 +83,23 @@ describe("0.25.0 email-delivery codemod", () => {
 		expect(notes).not.toContain("customised");
 	});
 
+	it("regenerates the notifier without preferences when the app has none", async () => {
+		const project = app();
+		const report = await run(project);
+		const notifier = read(project, NOTIFIER);
+		expect(notifier).toContain("email: { send: sendNotificationEmail }");
+		expect(notifier).not.toContain("notificationPreferences");
+		expect(notifier).not.toContain("services/preferences");
+		expect(report.notes.join("\n")).toContain("regenerated without notification preferences");
+	});
+
+	it("wires preferences into the notifier when the app has them", async () => {
+		const prefs = "src/modules/notifications/services/preferences.ts";
+		const project = app({ [prefs]: "export const notificationPreferences = {};\n" });
+		await run(project);
+		expect(read(project, NOTIFIER)).toContain("preferences: notificationPreferences");
+	});
+
 	it("keeps a customised notifier and says what to change", async () => {
 		const mine = "// our own senders\n";
 		const project = app({ [NOTIFIER]: mine });
