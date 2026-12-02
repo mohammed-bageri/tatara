@@ -8,6 +8,13 @@ export interface Outgoing {
 	delayMs: number;
 }
 
+/** `enqueue(…, { unique })`: one job per topic and key while it waits or runs, and `ttlMs` after it succeeded. */
+export interface UniqueKey {
+	key: string;
+	/** keep the key this long after the job succeeded (default 0: free once it's done) */
+	ttlMs?: number;
+}
+
 /** Where jobs wait and how they reach a worker. Retries and dead letters come back through `handle`. */
 export interface JobDriver {
 	readonly name: string;
@@ -21,4 +28,11 @@ export interface JobDriver {
 		handle: JobHandler,
 		options: { concurrency: number; logger: CoreLogger },
 	): Promise<() => Promise<void>>;
+	/**
+	 * Stores the job unless another with its topic and key waits, runs or finished within its ttl;
+	 * returns the id holding the key. Drivers without it reject `unique` in `enqueue`.
+	 */
+	sendUnique?(job: Outgoing, unique: UniqueKey, executor?: unknown): Promise<string>;
+	/** Removes a waiting job, or stops a running one from retrying; false when no such job waits or runs. */
+	cancel?(jobId: string): Promise<boolean>;
 }

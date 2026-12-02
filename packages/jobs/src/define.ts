@@ -14,6 +14,8 @@ export interface JobEnvelope {
 	attempt: number;
 	maxAttempts: number;
 	enqueuedAt: string;
+	/** the unique key it was enqueued with (`enqueue(…, { unique })`), scoped to its topic */
+	key?: string | null;
 }
 
 export interface JobContext {
@@ -22,6 +24,8 @@ export interface JobContext {
 	attempt: number;
 	orgId: string | null;
 	requestId: string | null;
+	/** aborts when the consumer's `timeoutMs` runs out or the job is cancelled; pass it to I/O */
+	signal: AbortSignal;
 }
 
 export interface ConsumerDefinition<T extends string = string, S extends z.ZodType = z.ZodType> {
@@ -33,6 +37,12 @@ export interface ConsumerDefinition<T extends string = string, S extends z.ZodTy
 	attempts?: number;
 	/** first retry delay; each later one doubles (default 1s, at most an hour) */
 	backoffMs?: number;
+	/**
+	 * how long one attempt may run (default: no limit). Past it `ctx.signal` aborts and the attempt
+	 * fails with a JobTimeoutError (retried like any failure); a handler that ignores the signal
+	 * keeps running while the retry is scheduled.
+	 */
+	timeoutMs?: number;
 	/** jobs must be idempotent: a retry runs `handle` again */
 	handle(data: z.infer<S>, ctx: JobContext): Promise<void>;
 	/** after the last attempt fails, or when the payload never validates; not on every failure */
@@ -77,6 +87,21 @@ export class UnknownTopicError extends Error {}
 
 export class InvalidPayloadError extends Error {}
 
+/** An attempt ran past its consumer's `timeoutMs`. */
+export class JobTimeoutError extends Error {
+	override name = "JobTimeoutError";
+}
+
+/** The job was cancelled (`jobs.cancel`) while it ran. */
+export class JobCancelledError extends Error {
+	override name = "JobCancelledError";
+}
+
+/** The driver can't do what was asked, e.g. `cancel` on Kafka. */
+export class UnsupportedJobFeatureError extends Error {
+	override name = "UnsupportedJobFeatureError";
+}
+
 /** The consumer's parsed payload, or an InvalidPayloadError saying why not. */
 export function parsePayload(consumer: ConsumerDefinition, data: unknown): unknown {
 	const parsed = consumer.schema.safeParse(data);
@@ -90,9 +115,10 @@ export async function processJob(
 	consumers: readonly ConsumerDefinition[],
 	topic: string,
 	data: unknown,
-	ctx: Omit<JobContext, "orgId" | "requestId"> & {
+	ctx: Omit<JobContext, "orgId" | "requestId" | "signal"> & {
 		orgId?: string | null;
 		requestId?: string | null;
+		signal?: AbortSignal;
 	},
 ): Promise<void> {
 	const consumer = consumers.find((c) => c.topic === topic);
@@ -101,5 +127,6 @@ export async function processJob(
 		...ctx,
 		orgId: ctx.orgId ?? null,
 		requestId: ctx.requestId ?? null,
+		signal: ctx.signal ?? new AbortController().signal,
 	});
 }

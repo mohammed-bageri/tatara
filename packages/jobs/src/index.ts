@@ -4,20 +4,23 @@ export {
 	defineConsumer,
 	defineSchedule,
 	InvalidPayloadError,
+	JobCancelledError,
 	type JobContext,
 	type JobEnvelope,
+	JobTimeoutError,
 	processJob,
 	type ScheduleContext,
 	type ScheduleDefinition,
 	type TopicsOf,
 	UnknownTopicError,
+	UnsupportedJobFeatureError,
 } from "./define.ts";
-export type { JobDriver, Outgoing } from "./driver.ts";
+export type { JobDriver, Outgoing, UniqueKey } from "./driver.ts";
 export { type InlineDriver, inlineDriver } from "./inline.ts";
 export { createJobs, type EnqueueOptions } from "./jobs.ts";
 export { lazyRedis, withLock } from "./redis.ts";
 export { startWorker, type WorkerOptions } from "./run.ts";
-export { backoffDelay, jobHandler, type Outcome } from "./runner.ts";
+export { backoffDelay, type JobHandler, jobHandler, type Outcome } from "./runner.ts";
 export {
 	runSchedule,
 	type ScheduleLock,

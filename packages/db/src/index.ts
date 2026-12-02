@@ -20,6 +20,14 @@ export {
 } from "./errors.ts";
 export { newId } from "./id.ts";
 export {
+	type NamedLockContext,
+	type NamedLockDatabase,
+	NamedLockLostError,
+	type NamedLockOptions,
+	NamedLockTimeoutError,
+	withNamedLock,
+} from "./lock.ts";
+export {
 	type AppliedMigration,
 	drizzleMigrationStatus,
 	type MigrationStatus,
