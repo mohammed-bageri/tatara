@@ -15,7 +15,7 @@ describe("audit in a transaction", () => {
 			await audit(tx, { ...entry, target: { kind: "greeting", id: "kept" } });
 		});
 		await db
-			.transaction(async (tx) => {
+			.$transaction(async (tx) => {
 				await audit(tx, { ...entry, target: { kind: "greeting", id: "rolled-back" } });
 				throw new Error("roll back");
 			})
