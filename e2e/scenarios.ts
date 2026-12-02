@@ -243,13 +243,19 @@ export const SCENARIOS: Scenario[] = [
 		pm: "pnpm",
 	}),
 	// apps made by released CLIs, upgraded to this one
-	...(["0.15.2", "0.21.0"] as const).map((from) =>
+	// 0.15.2 adds admin, storage and i18n: files later codemods move or rewrite (as in real apps)
+	...(
+		[
+			["0.15.2", ["authz", "jobs", "notifications", "email", "admin", "storage", "i18n"]],
+			["0.21.0", ["authz", "jobs", "notifications", "email"]],
+		] as const
+	).map(([from, addons]) =>
 		scenario(`upgrade-from-${from.replaceAll(".", "-")}`, {
 			orm: "drizzle",
 			database: "postgres",
 			auth: "better-auth",
 			authMethods: ["password", "orgs"],
-			addons: ["authz", "jobs", "notifications", "email"],
+			addons: [...addons],
 			pm: "pnpm",
 			from,
 		}),
