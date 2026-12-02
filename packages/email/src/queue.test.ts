@@ -364,10 +364,16 @@ describe("suppression reasons", () => {
 
 		// Job with unsubscribe link suppressed by "unsubscribed"
 		await queue.enqueue(input({ idempotencyKey: "k1", unsubscribeLink: true }));
-		await suppressions.suppress({ orgId: "org-1", address: "ada@example.com", reason: "unsubscribed" });
+		await suppressions.suppress({
+			orgId: "org-1",
+			address: "ada@example.com",
+			reason: "unsubscribed",
+		});
 
 		// Job without unsubscribe link with same address
-		await queue.enqueue(input({ idempotencyKey: "k2", recipient: "ada@example.com", unsubscribeLink: false }));
+		await queue.enqueue(
+			input({ idempotencyKey: "k2", recipient: "ada@example.com", unsubscribeLink: false }),
+		);
 
 		await queue.process();
 
@@ -387,7 +393,7 @@ describe("batch lease renewal", () => {
 		const mailer = {
 			send: vi.fn(async (m: EmailMessage): Promise<{ id: string | null }> => {
 				// Simulate slow send
-				await new Promise(resolve => setTimeout(resolve, sendDelay));
+				await new Promise((resolve) => setTimeout(resolve, sendDelay));
 				sent.push(m.to);
 				return { id: `<msg-${sent.length}>` };
 			}),

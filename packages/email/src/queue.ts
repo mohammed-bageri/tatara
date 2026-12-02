@@ -271,8 +271,7 @@ export function createEmailQueue(options: EmailQueueOptions) {
 			if (reason) {
 				// "unsubscribed" only blocks marketing emails (those with an unsubscribe link);
 				// bounces and complaints block everything
-				const shouldBlock =
-					reason === "bounced" || reason === "complained" || job.unsubscribeLink;
+				const shouldBlock = reason === "bounced" || reason === "complained" || job.unsubscribeLink;
 				if (shouldBlock) {
 					await store.update(job.id, {
 						status: "cancelled",
@@ -336,10 +335,7 @@ export function createEmailQueue(options: EmailQueueOptions) {
 				});
 				logger.info({ jobId: job.id, templateKey: job.templateKey }, "email sent");
 			} catch (bookkeepingError) {
-				logger.error(
-					{ jobId: job.id, err: bookkeepingError },
-					"email sent but bookkeeping failed",
-				);
+				logger.error({ jobId: job.id, err: bookkeepingError }, "email sent but bookkeeping failed");
 			}
 		} catch (error) {
 			const message = error instanceof Error ? error.message : String(error);
