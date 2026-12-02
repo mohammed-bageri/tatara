@@ -89,6 +89,63 @@ describe("geminiProvider", () => {
 		});
 	});
 
+	it("sends the thinking budget, a request's over the provider's, 0 included", async () => {
+		const client = geminiClient();
+		const provider = geminiProvider({ client, thinkingBudget: 512 });
+		await provider.generate({ prompt: "a" });
+		await provider.generate({ prompt: "b", thinkingBudget: 0 });
+		expect(client.models.generateContent).toHaveBeenNthCalledWith(1, {
+			model: "gemini-2.5-flash",
+			contents: "a",
+			config: { thinkingConfig: { thinkingBudget: 512 } },
+		});
+		expect(client.models.generateContent).toHaveBeenNthCalledWith(2, {
+			model: "gemini-2.5-flash",
+			contents: "b",
+			config: { thinkingConfig: { thinkingBudget: 0 } },
+		});
+	});
+
+	it("sends no thinkingConfig without a budget", async () => {
+		const client = geminiClient();
+		await geminiProvider({ client }).generate({ prompt: "a", maxTokens: 600 });
+		expect(client.models.generateContent).toHaveBeenCalledWith({
+			model: "gemini-2.5-flash",
+			contents: "a",
+			config: { maxOutputTokens: 600 },
+		});
+	});
+
+	it("counts thought tokens as completion tokens and bills them at the output price", async () => {
+		const client = geminiClient({
+			usageMetadata: {
+				promptTokenCount: 1_000_000,
+				candidatesTokenCount: 1_000_000,
+				thoughtsTokenCount: 3_000_000,
+				totalTokenCount: 5_000_000,
+			},
+		});
+		const ai = createAI({
+			providers: { gemini: { client, thinkingBudget: 1024 } },
+			default: "gemini",
+			logger,
+		});
+		const res = await ai.generateText("x", { thinkingBudget: 0 });
+		expect(client.models.generateContent).toHaveBeenCalledWith({
+			model: "gemini-2.5-flash",
+			contents: "x",
+			config: { thinkingConfig: { thinkingBudget: 0 } },
+		});
+		expect(res.usage).toEqual({
+			promptTokens: 1_000_000,
+			completionTokens: 4_000_000,
+			totalTokens: 5_000_000,
+			thoughtTokens: 3_000_000,
+		});
+		// 0.3 input + 4 x 2.5 output (gemini-2.5-flash)
+		expect(res.costUsd).toBe(10.3);
+	});
+
 	it("throws SAFETY_FILTER for a blocked prompt or a safety stop", async () => {
 		await expect(
 			geminiProvider({

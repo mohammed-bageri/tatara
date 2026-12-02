@@ -11,6 +11,7 @@ export interface GeminiClient {
 				| {
 						promptTokenCount?: number | undefined;
 						candidatesTokenCount?: number | undefined;
+						thoughtsTokenCount?: number | undefined;
 						totalTokenCount?: number | undefined;
 				  }
 				| undefined;
@@ -32,6 +33,11 @@ export interface GeminiOptions {
 	embeddingModel?: string;
 	/** Output dimensions for `embed`; the model's native size when unset */
 	embeddingDimensions?: number;
+	/**
+	 * Tokens a thinking model may spend before answering; a request's `thinkingBudget` wins.
+	 * 0 turns thinking off on 2.5 Flash, -1 lets the model decide. Unset: the model's default.
+	 */
+	thinkingBudget?: number;
 	client?: GeminiClient;
 }
 
@@ -79,6 +85,8 @@ export function geminiProvider(options: GeminiOptions): AIProvider {
 			if (request.system !== undefined) config.systemInstruction = request.system;
 			if (request.temperature !== undefined) config.temperature = request.temperature;
 			if (request.maxTokens !== undefined) config.maxOutputTokens = request.maxTokens;
+			const thinkingBudget = request.thinkingBudget ?? options.thinkingBudget;
+			if (thinkingBudget !== undefined) config.thinkingConfig = { thinkingBudget };
 			const response = await (await getClient()).models.generateContent({
 				model: used,
 				contents: contents(request),
@@ -97,7 +105,9 @@ export function geminiProvider(options: GeminiOptions): AIProvider {
 			}
 			const u = response.usageMetadata;
 			const promptTokens = u?.promptTokenCount ?? 0;
-			const completionTokens = u?.candidatesTokenCount ?? 0;
+			const thoughtTokens = u?.thoughtsTokenCount;
+			// thoughts are billed as output, so they count as completion tokens
+			const completionTokens = (u?.candidatesTokenCount ?? 0) + (thoughtTokens ?? 0);
 			return {
 				text: response.text ?? "",
 				model: used,
@@ -106,6 +116,7 @@ export function geminiProvider(options: GeminiOptions): AIProvider {
 							promptTokens,
 							completionTokens,
 							totalTokens: u.totalTokenCount ?? promptTokens + completionTokens,
+							...(thoughtTokens === undefined ? {} : { thoughtTokens }),
 						}
 					: undefined,
 				raw: response,

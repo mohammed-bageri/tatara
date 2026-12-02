@@ -13,7 +13,7 @@ import { createAI } from "@tatara/ai";
 
 export const ai = createAI({
 	providers: {
-		gemini: { apiKey: env.GEMINI_API_KEY }, // model, embeddingModel, embeddingDimensions, client
+		gemini: { apiKey: env.GEMINI_API_KEY }, // model, embeddingModel, embeddingDimensions, thinkingBudget, client
 		openai: { apiKey: env.OPENAI_API_KEY }, // + fileModel, baseURL
 	},
 	default: "gemini",
@@ -25,6 +25,7 @@ export const ai = createAI({
 
 const res = await ai.generateText(prompt, {
 	system, jsonMode, temperature, maxTokens,
+	thinkingBudget: 0, // Gemini only, over the provider's; others ignore it
 	model, // the first provider only; a fallback uses its own default
 	provider: "openai", // start here instead of the default
 	file: { data: buffer, mimeType: "application/pdf" },
@@ -39,6 +40,12 @@ const { embeddings, model } = await ai.embed(texts, { dimensions: 768 });
 `input_file` / `input_image` with `fileModel`, default `gpt-4o`). The model reads them natively,
 which is the only approach that handles Arabic/RTL text and scanned documents. Don't extract
 text first.
+
+**Thinking.** On Gemini 2.5, thinking tokens are billed as output and count against
+`maxTokens`, so a short `maxTokens` can come back truncated. Set `thinkingBudget` on the provider
+or per call (0 turns thinking off on 2.5 Flash, -1 lets the model decide); unset sends no
+`thinkingConfig` and the model uses its default. `usage.completionTokens` and `costUsd` include
+thinking; `usage.thoughtTokens` is the thinking part when reported.
 
 **Defaults.** Gemini `gemini-2.5-flash` and `gemini-embedding-001`; OpenAI `gpt-4o-mini`, `gpt-4o`
 for files, `text-embedding-3-small`. Changing an embedding model invalidates stored vectors, and
