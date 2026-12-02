@@ -13,3 +13,10 @@ const cache = createCache(memoryStore(), { prefix: "app" });
 await cache.wrap(orgKey(orgId, "dashboard"), 60_000, () => loadDashboard(orgId));
 await cache.lock("nightly-report", 60_000, () => buildReport());
 ```
+
+Tags invalidate groups of entries in every process sharing the store, with one write per tag:
+
+```ts
+await cache.wrap(orgKey(orgId, "dashboard"), 60_000, () => loadDashboard(orgId), { tags: [`org:${orgId}`] });
+await cache.invalidateTags([`org:${orgId}`]);
+```

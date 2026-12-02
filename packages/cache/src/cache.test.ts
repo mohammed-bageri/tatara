@@ -266,6 +266,57 @@ for (const [name, make] of drivers) {
 			expect(await store.extendIfEquals(key, "mine", 60_000)).toBe(false);
 		});
 
+		it("invalidates every entry under a tag, across caches sharing the store", async () => {
+			const store = (make as () => CacheStore)();
+			const prefix = randomUUID();
+			const a = createCache(store, { prefix });
+			const b = createCache(store, { prefix });
+			await a.set("survey:1", { title: "one" }, { tags: ["org:o1", "survey:1"] });
+			await a.set("survey:2", "two", { tags: ["org:o1"] });
+			await a.set("other", "kept", { tags: ["org:o2"] });
+			await a.set("plain", null);
+			expect(await b.get("survey:1")).toEqual({ title: "one" });
+			await b.invalidateTags(["org:o1"]);
+			expect(await a.get("survey:1")).toBeNull();
+			expect(await a.get("survey:2")).toBeNull();
+			expect(await a.get("other")).toBe("kept");
+			expect(await a.get("plain")).toBeNull();
+			expect(await a.wrap("plain", 60_000, async () => "recomputed")).toBeNull();
+			// set again after the invalidation: filed under the new version
+			await a.set("survey:2", "again", { tags: ["org:o1"] });
+			expect(await b.get("survey:2")).toBe("again");
+			expect(await a.take("survey:2")).toBe("again");
+		});
+
+		it("keeps a wrap result out when its tag is invalidated in another process mid-load", async () => {
+			const store = (make as () => CacheStore)();
+			const prefix = randomUUID();
+			const here = createCache(store, { prefix });
+			const elsewhere = createCache(store, { prefix });
+			let release = () => {};
+			const gate = new Promise<void>((resolve) => {
+				release = resolve;
+			});
+			const loading = here.wrap(
+				"dash",
+				60_000,
+				async () => {
+					await gate;
+					return "before";
+				},
+				{ tags: ["org:o1"] },
+			);
+			await wait(30);
+			await elsewhere.invalidateTags(["org:o1"]);
+			release();
+			expect(await loading).toBe("before");
+			expect(await here.get("dash")).toBeNull();
+			expect(await here.wrap("dash", 60_000, async () => "after", { tags: ["org:o1"] })).toBe(
+				"after",
+			);
+			expect(await elsewhere.get("dash")).toBe("after");
+		});
+
 		it("never frees a lock that expired and was taken by someone else", async () => {
 			const cache = fresh();
 			const slow = cache.lock("job", 50, () => wait(150));
@@ -286,6 +337,39 @@ describe("createCache", () => {
 		const cache = createCache(broken, { onError });
 		expect(await cache.wrap("k", 1000, async () => "fresh")).toBe("fresh");
 		expect(onError).toHaveBeenCalledWith(expect.any(Error), "k");
+	});
+
+	it("lets no caller join a wrap whose tag was invalidated while it loaded", async () => {
+		const cache = createCache(memoryStore());
+		let calls = 0;
+		const fn = async () => {
+			const call = ++calls;
+			await wait(20);
+			return call;
+		};
+		const first = cache.wrap("k", 60_000, fn, { tags: ["t"] });
+		await cache.invalidateTags(["t"]);
+		const second = cache.wrap("k", 60_000, fn, { tags: ["t"] });
+		expect([await first, await second]).toEqual([1, 2]);
+		expect(await cache.get("k")).toBe(2);
+		// an unrelated tag leaves a load alone
+		const third = cache.wrap("j", 60_000, fn, { tags: ["t"] });
+		await cache.invalidateTags(["other"]);
+		expect([await third, await cache.wrap("j", 60_000, fn)]).toEqual([3, 3]);
+	});
+
+	it("reads a tagged entry as a miss once its tag's version lapses", async () => {
+		const cache = createCache(memoryStore(), { tagTtlMs: 40 });
+		await cache.set("k", 1, { tags: ["t"] });
+		expect(await cache.get("k")).toBe(1);
+		await wait(80);
+		expect(await cache.get("k")).toBeNull();
+	});
+
+	it("rejects empty tags", async () => {
+		const cache = createCache(memoryStore());
+		await expect(cache.set("k", 1, { tags: [""] })).rejects.toThrow(/tags/);
+		await expect(cache.invalidateTags([""])).rejects.toThrow(/tags/);
 	});
 
 	it("namespaces keys with the prefix", async () => {
