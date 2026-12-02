@@ -3,6 +3,7 @@ import { mkdir, readdir, readFile, rm, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { x } from "tinyexec";
 import { glob } from "tinyglobby";
+import { binEntry } from "../project/bin.ts";
 import { loadProject, type Project, type RegistryKind } from "../project/config.ts";
 import { ejectedPackages, pointAtEjected } from "../project/ejected.ts";
 
@@ -599,9 +600,9 @@ export type PermissionKey =
 	}
 
 	if (project.config.orm === "prisma") {
-		const bin = join(root, "node_modules/.bin/prisma");
-		if (existsSync(bin)) {
-			const result = await x(bin, ["generate"], {
+		const prisma = binEntry(root, "prisma");
+		if (prisma) {
+			const result = await x(process.execPath, [prisma, "generate"], {
 				nodeOptions: { cwd: root },
 				throwOnError: false,
 			});

@@ -8,6 +8,7 @@ import { applyNames, type Names, names } from "../engine/names.ts";
 import { fillSlots, type SlotFill } from "../engine/slots.ts";
 import { TEMPLATES_DIR } from "../paths.ts";
 import { pmCommands } from "../pm.ts";
+import { binEntry } from "../project/bin.ts";
 import type { Project } from "../project/config.ts";
 import { ejectedPackages, pointAtEjected } from "../project/ejected.ts";
 
@@ -264,10 +265,10 @@ export async function generate(
 export async function postProcess(project: Project, files: string[]): Promise<void> {
 	const { sync } = await import("../commands/sync.ts");
 	await sync(project);
-	const biome = join(project.root, "node_modules/.bin/biome");
+	const biome = binEntry(project.root, "@biomejs/biome", "biome");
 	const ts = files.filter((f) => f.endsWith(".ts"));
-	if (existsSync(biome) && ts.length > 0) {
-		await x(biome, ["check", "--write", ...ts], {
+	if (biome && ts.length > 0) {
+		await x(process.execPath, [biome, "check", "--write", ...ts], {
 			nodeOptions: { cwd: project.root },
 			throwOnError: false,
 		});
