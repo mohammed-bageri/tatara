@@ -11,12 +11,14 @@ function geminiClient(
 ) {
 	return {
 		models: {
-			generateContent: vi.fn(async () => ({
+			generateContent: vi.fn<GeminiClient["models"]["generateContent"]>(async () => ({
 				text: "ok",
 				usageMetadata: { promptTokenCount: 10, candidatesTokenCount: 5, totalTokenCount: 15 },
 				...response,
 			})),
-			embedContent: vi.fn(async () => ({ embeddings: [{ values: [0.1, 0.2] }] })),
+			embedContent: vi.fn<GeminiClient["models"]["embedContent"]>(async () => ({
+				embeddings: [{ values: [0.1, 0.2] }],
+			})),
 		},
 	} satisfies GeminiClient;
 }
@@ -25,19 +27,23 @@ function openaiClient(finish = "stop") {
 	return {
 		chat: {
 			completions: {
-				create: vi.fn(async () => ({
+				create: vi.fn<OpenAIClient["chat"]["completions"]["create"]>(async () => ({
 					choices: [{ message: { content: "chat" }, finish_reason: finish }],
 					usage: { prompt_tokens: 10, completion_tokens: 5, total_tokens: 15 },
 				})),
 			},
 		},
 		responses: {
-			create: vi.fn(async () => ({
+			create: vi.fn<OpenAIClient["responses"]["create"]>(async () => ({
 				output_text: "file",
 				usage: { input_tokens: 100, output_tokens: 20, total_tokens: 120 },
 			})),
 		},
-		embeddings: { create: vi.fn(async () => ({ data: [{ embedding: [1, 2] }] })) },
+		embeddings: {
+			create: vi.fn<OpenAIClient["embeddings"]["create"]>(async () => ({
+				data: [{ embedding: [1, 2] }],
+			})),
+		},
 	} satisfies OpenAIClient;
 }
 
@@ -161,6 +167,49 @@ describe("geminiProvider", () => {
 		).rejects.toMatchObject({ code: "SAFETY_FILTER" });
 	});
 
+	it("passes timeout and signal to the SDK and returns the finish reason", async () => {
+		const client = geminiClient({ candidates: [{ finishReason: "STOP" }] });
+		const signal = new AbortController().signal;
+		const res = await geminiProvider({ client }).generate({ prompt: "hi", timeout: 3000, signal });
+		expect(client.models.generateContent.mock.calls[0]?.[0].config).toMatchObject({
+			abortSignal: signal,
+			httpOptions: { timeout: 3000 },
+		});
+		expect(res.finishReason).toBe("STOP");
+	});
+
+	it("throws MAX_TOKENS with the billed usage for a truncated answer", async () => {
+		const client = geminiClient({ candidates: [{ finishReason: "MAX_TOKENS" }] });
+		await expect(geminiProvider({ client }).generate({ prompt: "x" })).rejects.toMatchObject({
+			code: "MAX_TOKENS",
+			usage: { promptTokens: 10, completionTokens: 5 },
+		});
+	});
+
+	it("embeds in batches of 100, in order", async () => {
+		const client = geminiClient();
+		client.models.embedContent.mockImplementation(async (params) => ({
+			embeddings: (params.contents as string[]).map((t) => ({ values: [Number(t)] })),
+		}));
+		const texts = Array.from({ length: 250 }, (_, i) => String(i));
+		const res = await geminiProvider({ client }).embed?.(texts, {});
+		expect(client.models.embedContent).toHaveBeenCalledTimes(3);
+		expect(res?.embeddings.map((v) => v[0])).toEqual(texts.map(Number));
+		expect(res?.usage).toBeUndefined();
+	});
+
+	it.each([
+		["fewer vectors than texts", { embeddings: [{ values: [1] }] }],
+		["an empty vector", { embeddings: [{ values: [1] }, { values: [] }] }],
+		["no embeddings", {}],
+	])("throws INVALID_RESPONSE for %s", async (_label, response) => {
+		const client = geminiClient();
+		client.models.embedContent.mockResolvedValueOnce(response);
+		await expect(geminiProvider({ client }).embed?.(["a", "b"], {})).rejects.toMatchObject({
+			code: "INVALID_RESPONSE",
+		});
+	});
+
 	it("embeds with the configured dimensions", async () => {
 		const client = geminiClient();
 		const result = await geminiProvider({ client, embeddingDimensions: 768 }).embed?.(["a"], {});
@@ -278,6 +327,52 @@ describe("openaiProvider", () => {
 		await expect(
 			openaiProvider({ client: openaiClient("content_filter") }).generate({ prompt: "x" }),
 		).rejects.toMatchObject({ code: "SAFETY_FILTER" });
+	});
+
+	it("returns the finish reason and passes timeout and signal as request options", async () => {
+		const client = openaiClient();
+		const signal = new AbortController().signal;
+		const res = await openaiProvider({ client }).generate({ prompt: "hi", timeout: 3000, signal });
+		expect(client.chat.completions.create.mock.calls[0]?.[1]).toEqual({ signal, timeout: 3000 });
+		expect(res.finishReason).toBe("stop");
+	});
+
+	it("throws MAX_TOKENS with the billed usage on a length stop", async () => {
+		await expect(
+			openaiProvider({ client: openaiClient("length") }).generate({ prompt: "x" }),
+		).rejects.toMatchObject({ code: "MAX_TOKENS", usage: { totalTokens: 15 } });
+	});
+
+	it("throws MAX_TOKENS when the Responses API stops at max_output_tokens", async () => {
+		const client = openaiClient();
+		client.responses.create.mockResolvedValueOnce({
+			output_text: "{",
+			status: "incomplete",
+			incomplete_details: { reason: "max_output_tokens" },
+			usage: { input_tokens: 1, output_tokens: 2, total_tokens: 3 },
+		});
+		await expect(
+			openaiProvider({ client }).generate({
+				prompt: "x",
+				file: { data: pdf, mimeType: "application/pdf" },
+			}),
+		).rejects.toMatchObject({ code: "MAX_TOKENS", usage: { totalTokens: 3 } });
+	});
+
+	it("reports embedding usage and refuses a short answer", async () => {
+		const client = openaiClient();
+		client.embeddings.create.mockResolvedValueOnce({
+			data: [{ embedding: [1, 2] }],
+			usage: { prompt_tokens: 4, total_tokens: 4 },
+		});
+		expect((await openaiProvider({ client }).embed?.(["a"], {}))?.usage).toEqual({
+			promptTokens: 4,
+			completionTokens: 0,
+			totalTokens: 4,
+		});
+		await expect(openaiProvider({ client }).embed?.(["a", "b"], {})).rejects.toMatchObject({
+			code: "INVALID_RESPONSE",
+		});
 	});
 
 	it("embeds with dimensions from the call over the config", async () => {

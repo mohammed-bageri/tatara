@@ -1,5 +1,5 @@
 import type { EmbedContentParameters, GenerateContentParameters } from "@google/genai";
-import { AIError, classifyByMessage } from "./errors.ts";
+import { AIError, checkedVectors, classifyByMessage } from "./errors.ts";
 import type { AIProvider, AIRequest } from "./types.ts";
 
 /** The part of `GoogleGenAI` the provider calls; pass one as `client` to reuse or fake it. */
@@ -19,12 +19,7 @@ export interface GeminiClient {
 			candidates?: { finishReason?: string | undefined }[] | undefined;
 		}>;
 		embedContent(params: EmbedContentParameters): Promise<{
-			embeddings?: { values?: number[] }[];
-			usageMetadata?: { totalTokenCount?: number };
-		}>;
-		embedContent(params: EmbedContentParameters): Promise<{
-			embeddings?: { values?: number[] }[];
-			usageMetadata?: { totalTokenCount?: number };
+			embeddings?: { values?: number[] | undefined }[] | undefined;
 		}>;
 	};
 }
@@ -45,6 +40,8 @@ export interface GeminiOptions {
 	thinkingBudget?: number;
 	client?: GeminiClient;
 }
+
+const GEMINI_EMBED_BATCH = 100;
 
 const SAFETY_FINISH = new Set(["SAFETY", "PROHIBITED_CONTENT", "BLOCKLIST", "SPII"]);
 
@@ -92,6 +89,8 @@ export function geminiProvider(options: GeminiOptions): AIProvider {
 			if (request.maxTokens !== undefined) config.maxOutputTokens = request.maxTokens;
 			const thinkingBudget = request.thinkingBudget ?? options.thinkingBudget;
 			if (thinkingBudget !== undefined) config.thinkingConfig = { thinkingBudget };
+			if (request.signal) config.abortSignal = request.signal;
+			if (request.timeout !== undefined) config.httpOptions = { timeout: request.timeout };
 			const response = await (await getClient()).models.generateContent({
 				model: used,
 				contents: contents(request),
@@ -107,63 +106,58 @@ export function geminiProvider(options: GeminiOptions): AIProvider {
 					"SAFETY_FILTER",
 				);
 			}
-			if (finishReason === "MAX_TOKENS") {
-				throw new AIError(
-					"AI generation was truncated due to token limit. Increase maxTokens or reduce prompt size.",
-					"MAX_TOKENS",
-				);
-			}
 			const u = response.usageMetadata;
 			const promptTokens = u?.promptTokenCount ?? 0;
 			const thoughtTokens = u?.thoughtsTokenCount;
 			// thoughts are billed as output, so they count as completion tokens
 			const completionTokens = (u?.candidatesTokenCount ?? 0) + (thoughtTokens ?? 0);
+			const usage = u
+				? {
+						promptTokens,
+						completionTokens,
+						totalTokens: u.totalTokenCount ?? promptTokens + completionTokens,
+						...(thoughtTokens === undefined ? {} : { thoughtTokens }),
+					}
+				: undefined;
+			if (finishReason === "MAX_TOKENS") {
+				throw new AIError(
+					"AI generation was truncated at the token limit. Increase maxTokens or shorten the prompt.",
+					"MAX_TOKENS",
+					{ usage },
+				);
+			}
 			return {
 				text: response.text ?? "",
 				model: used,
-				usage: u
-					? {
-							promptTokens,
-							completionTokens,
-							totalTokens: u.totalTokenCount ?? promptTokens + completionTokens,
-							...(thoughtTokens === undefined ? {} : { thoughtTokens }),
-						}
-					: undefined,
+				usage,
 				finishReason,
 				raw: response,
 			};
 		},
-		async embed(texts, { dimensions }) {
+		async embed(texts, { dimensions, timeout, signal }) {
 			const size = dimensions ?? options.embeddingDimensions;
-			const BATCH_SIZE = 100;
-			const batches: string[][] = [];
-			for (let i = 0; i < texts.length; i += BATCH_SIZE) {
-				batches.push(texts.slice(i, i + BATCH_SIZE));
-			}
-			const allEmbeddings: number[][] = [];
-			let totalTokens = 0;
-			for (const batch of batches) {
+			const config: NonNullable<EmbedContentParameters["config"]> = {};
+			if (size !== undefined) config.outputDimensionality = size;
+			if (signal) config.abortSignal = signal;
+			if (timeout !== undefined) config.httpOptions = { timeout };
+			const embeddings: number[][] = [];
+			// the Gemini API takes at most 100 texts per request
+			for (let i = 0; i < texts.length; i += GEMINI_EMBED_BATCH) {
+				const batch = texts.slice(i, i + GEMINI_EMBED_BATCH);
 				const res = await (await getClient()).models.embedContent({
 					model: embeddingModel,
 					contents: batch,
-					...(size === undefined ? {} : { config: { outputDimensionality: size } }),
+					...(Object.keys(config).length ? { config } : {}),
 				});
-				const embeddings = (res.embeddings ?? []).map((e) => {
-					if (!e.values || e.values.length === 0) {
-						throw new Error("Missing embedding vector from Gemini");
-					}
-					return e.values;
-				});
-				allEmbeddings.push(...embeddings);
-				totalTokens += res.usageMetadata?.totalTokenCount ?? 0;
+				embeddings.push(
+					...checkedVectors(
+						res.embeddings?.map((e) => e.values),
+						batch.length,
+					),
+				);
 			}
-			return {
-				embeddings: allEmbeddings,
-				usage:
-					totalTokens > 0
-						? { promptTokens: totalTokens, completionTokens: 0, totalTokens }
-						: undefined,
-			};
+			// the Gemini Developer API reports no token usage for embeddings
+			return { embeddings };
 		},
 	};
 }

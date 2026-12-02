@@ -27,6 +27,9 @@ export interface AIRequest {
 	maxTokens?: number;
 	/** Gemini thinking budget in tokens (0 turns thinking off on 2.5 Flash); others ignore it */
 	thinkingBudget?: number;
+	/** Per-attempt request timeout in milliseconds */
+	timeout?: number;
+	signal?: AbortSignal;
 }
 
 export interface AIProviderResult {
@@ -38,15 +41,23 @@ export interface AIProviderResult {
 	raw: unknown;
 }
 
-/**
- * One AI backend. `geminiProvider` and `openaiProvider` implement it; pass your own (or a fake
- * in tests) under any name in `createAI({ providers })`.
- */
 export interface AIEmbeddingResult {
+	/** One vector per input text, in order */
 	embeddings: number[][];
 	usage?: AIUsage;
 }
 
+export interface AIEmbedRequest {
+	dimensions?: number;
+	/** Per-attempt request timeout in milliseconds */
+	timeout?: number;
+	signal?: AbortSignal;
+}
+
+/**
+ * One AI backend. `geminiProvider` and `openaiProvider` implement it; pass your own (or a fake
+ * in tests) under any name in `createAI({ providers })`.
+ */
 export interface AIProvider {
 	/** false when there is no API key: skipped as a fallback, refused as the primary */
 	readonly configured: boolean;
@@ -54,7 +65,7 @@ export interface AIProvider {
 	readonly label?: string;
 	generate(request: AIRequest): Promise<AIProviderResult>;
 	readonly embeddingModel?: string;
-	embed?(texts: string[], options: { dimensions?: number }): Promise<AIEmbeddingResult>;
+	embed?(texts: string[], options: AIEmbedRequest): Promise<AIEmbeddingResult>;
 	/** Maps an SDK error to an AIError; `classifyError` when unset */
 	classifyError?(error: unknown): AIError;
 }
