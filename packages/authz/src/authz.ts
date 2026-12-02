@@ -1,7 +1,6 @@
 import { OrgRequiredError, type Principal } from "@tatara/auth";
 import type { Cache } from "@tatara/cache";
 import {
-	AppError,
 	BusinessRuleError,
 	ConflictError,
 	ForbiddenError,
