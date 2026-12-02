@@ -103,21 +103,6 @@ function withoutPackages(current: string, old: string, now: string, removed: str
 	return `${JSON.stringify(pkg, null, "\t")}\n`;
 }
 
-const allowed = (text: string | undefined) =>
-	new Set([...(text ?? "").matchAll(/^ {2}"?([^":\s]+)"?: true$/gm)].map((m) => m[1] as string));
-
-/** pnpm-workspace.yaml without the install scripts only the add-ons needed. */
-function withoutBuilds(current: string, old: string | undefined, now: string | undefined): string {
-	const keep = allowed(now);
-	const drop = [...allowed(old)].filter((name) => !keep.has(name));
-	const lines = current
-		.split("\n")
-		.filter((line) => !drop.some((name) => new RegExp(`^ {2}"?${name}"?: true$`).test(line)));
-	const header = lines.indexOf("allowBuilds:");
-	if (header >= 0 && !/^\s+\S/.test(lines[header + 1] ?? "")) lines[header] = "allowBuilds: {}";
-	return lines.join("\n");
-}
-
 const composeKeys = (text: string | undefined, section: "services" | "volumes") => {
 	if (!text) return [];
 	const value = parseDocument(text).get(section) as { items?: { key: { value?: unknown } }[] };
@@ -295,11 +280,9 @@ export async function removeAddons(
 			writes.push([path, withoutPackages(current, was ?? "{}", next ?? "{}", report.packages)]);
 			continue;
 		}
-		if (path === "pnpm-workspace.yaml") {
-			const text = withoutBuilds(current, was, next);
-			if (text !== current) writes.push([path, text]);
-			continue;
-		}
+		// install-script approvals stay: pnpm still checks packages left in its store, and an
+		// approval for a package that isn't installed does nothing
+		if (path === "pnpm-workspace.yaml") continue;
 		const unchanged = was !== undefined && (await baseline.isUnchanged(path, current));
 		if (unchanged) {
 			if (next === undefined) {

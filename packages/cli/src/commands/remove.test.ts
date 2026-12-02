@@ -83,7 +83,8 @@ describe("tatara remove", () => {
 		const report = await removeAddons(added, ["jobs", "cache"], quiet(added));
 		expect(report.manual).toEqual([]);
 		for (const [path, text] of files) {
-			if (path === "tatara.json" || path === "package.json") continue;
+			// install-script approvals are kept on purpose
+			if (["tatara.json", "package.json", "pnpm-workspace.yaml"].includes(path)) continue;
 			expect(read(project.root, path), path).toBe(text);
 		}
 		expect(JSON.parse(read(project.root, "package.json"))).toEqual(
