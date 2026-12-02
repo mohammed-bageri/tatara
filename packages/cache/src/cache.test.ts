@@ -161,6 +161,48 @@ for (const [name, make] of drivers) {
 			await expect(cache.wrap("cold", 60_000, async () => "ok")).resolves.toBe("ok");
 		});
 
+		it("doesn't let a load that an invalidation overtook be joined or stored", async () => {
+			const cache = fresh();
+			for (const invalidate of [
+				() => cache.del("perms"),
+				() => cache.delPrefix("per"),
+				() => cache.set("perms", { role: "viewer" }),
+			]) {
+				await cache.del("perms");
+				let release: () => void = () => {};
+				const stale = cache.wrap(
+					"perms",
+					60_000,
+					() =>
+						new Promise<{ role: string }>((resolve) => {
+							release = () => resolve({ role: "admin" });
+						}),
+				);
+				await wait(10);
+				await invalidate();
+				// asked after the invalidation: computes afresh instead of joining the stale load
+				const fresh = cache.wrap("perms", 60_000, async () => ({ role: "viewer" }));
+				release();
+				expect(await stale).toEqual({ role: "admin" });
+				expect(await fresh).toEqual({ role: "viewer" });
+				expect(await cache.get("perms")).toEqual({ role: "viewer" });
+			}
+		});
+
+		it("gives each joined caller its own copy of the value", async () => {
+			const cache = fresh();
+			const fn = async () => {
+				await wait(20);
+				return { tags: ["a"] };
+			};
+			const [first, second] = await Promise.all([
+				cache.wrap("shared", 60_000, fn),
+				cache.wrap("shared", 60_000, fn),
+			]);
+			first.tags.push("mutated");
+			expect(second).toEqual({ tags: ["a"] });
+		});
+
 		it("aborts the work's signal when a renewal finds the lock taken", async () => {
 			const store = (make as () => CacheStore)();
 			const prefix = randomUUID();

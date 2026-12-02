@@ -17,7 +17,9 @@ export interface Cache {
 	increment(key: string, options?: { by?: number; ttlMs?: number }): Promise<number>;
 	/**
 	 * the cached value, else `fn()` cached for `ttlMs`; a failing store falls back to `fn()`.
-	 * Concurrent calls for a key in this process share one lookup and one `fn()`.
+	 * Concurrent calls for a key in this process share one lookup and one `fn()`; each joined call
+	 * gets its own copy, as from the cache. A `set`, `take`, `del` or `delPrefix` of the key while
+	 * `fn()` runs keeps its result out of the cache, and later calls compute afresh.
 	 */
 	wrap<T>(key: string, ttlMs: number, fn: () => Promise<T>): Promise<T>;
 	/**
@@ -54,30 +56,51 @@ function assertTtl(ttlMs: number | undefined): number | undefined {
 
 const parse = <T>(raw: string | null): T | null => (raw === null ? null : (JSON.parse(raw) as T));
 
+/** What a cache hit would return: a joined `wrap` caller can't change another caller's value. */
+const copy = <T>(value: T): T =>
+	value === undefined ? value : (JSON.parse(JSON.stringify(value)) as T);
+
+interface Load {
+	superseded: boolean;
+	value: Promise<unknown>;
+}
+
 /** The cache contract over any driver's store. */
 export function createCache(store: CacheStore, options: CacheOptions = {}): Cache {
 	const ns = options.prefix ? `${options.prefix}:` : "";
 	const k = (key: string) => ns + assertKey(key);
-	const inflight = new Map<string, Promise<unknown>>();
+	/** wrap loads in flight; a write to the key supersedes one, so it neither stores nor is joined */
+	const inflight = new Map<string, Load>();
+	const supersede = (full: string) => {
+		const load = inflight.get(full);
+		if (!load) return;
+		load.superseded = true;
+		inflight.delete(full);
+	};
 
 	const cache: Cache = {
 		async get(key) {
 			return parse(await store.get(k(key)));
 		},
 		async set(key, value, opts) {
+			supersede(k(key));
 			await store.set(k(key), JSON.stringify(value), assertTtl(opts?.ttlMs));
 		},
 		async add(key, value, opts) {
 			return store.add(k(key), JSON.stringify(value), assertTtl(opts?.ttlMs));
 		},
 		async take(key) {
+			supersede(k(key));
 			return parse(await store.take(k(key)));
 		},
 		async del(...keys) {
+			for (const key of keys) supersede(k(key));
 			if (keys.length > 0) await store.del(keys.map(k));
 		},
 		async delPrefix(prefix) {
-			return store.delPrefix(k(prefix));
+			const full = k(prefix);
+			for (const key of [...inflight.keys()]) if (key.startsWith(full)) supersede(key);
+			return store.delPrefix(full);
 		},
 		async increment(key, opts) {
 			const by = opts?.by ?? 1;
@@ -89,10 +112,13 @@ export function createCache(store: CacheStore, options: CacheOptions = {}): Cach
 			assertTtl(ttlMs);
 			const full = k(key);
 			const running = inflight.get(full);
-			if (running) return running as Promise<T>;
-			const computed = load(key, ttlMs, fn).finally(() => inflight.delete(full));
-			inflight.set(full, computed);
-			return computed;
+			if (running) return copy(await (running.value as Promise<T>));
+			const entry: Load = { superseded: false, value: Promise.resolve() };
+			entry.value = load(key, ttlMs, fn, entry).finally(() => {
+				if (inflight.get(full) === entry) inflight.delete(full);
+			});
+			inflight.set(full, entry);
+			return entry.value as Promise<T>;
 		},
 		async lock(key, ttlMs, fn, lockOptions) {
 			const lockKey = k(`lock:${key}`);
@@ -126,7 +152,12 @@ export function createCache(store: CacheStore, options: CacheOptions = {}): Cach
 		},
 	};
 
-	async function load<T>(key: string, ttlMs: number, fn: () => Promise<T>): Promise<T> {
+	async function load<T>(
+		key: string,
+		ttlMs: number,
+		fn: () => Promise<T>,
+		entry: Load,
+	): Promise<T> {
 		let cached: string | null = null;
 		try {
 			cached = await store.get(k(key));
@@ -136,6 +167,8 @@ export function createCache(store: CacheStore, options: CacheOptions = {}): Cach
 		}
 		if (cached !== null) return JSON.parse(cached);
 		const value = await fn();
+		// invalidated while it ran: what it computed may predate the write that invalidated it
+		if (entry.superseded) return value;
 		try {
 			await store.set(k(key), JSON.stringify(value), ttlMs);
 		} catch (error) {
