@@ -1,4 +1,4 @@
-import { boolean, pgTable, text, timestamp } from "drizzle-orm/pg-core";
+import { boolean, pgTable, text, timestamp, uniqueIndex } from "drizzle-orm/pg-core";
 
 const createdAt = () => timestamp({ withTimezone: true, mode: "date" }).notNull().defaultNow();
 const updatedAt = () => timestamp({ withTimezone: true, mode: "date" }).notNull().defaultNow();
@@ -28,23 +28,27 @@ export const sessions = pgTable("sessions", {
 	updatedAt: updatedAt(),
 });
 
-export const accounts = pgTable("accounts", {
-	id: text().primaryKey(),
-	accountId: text().notNull(),
-	providerId: text().notNull(),
-	userId: text()
-		.notNull()
-		.references(() => users.id, { onDelete: "cascade" }),
-	accessToken: text(),
-	refreshToken: text(),
-	idToken: text(),
-	accessTokenExpiresAt: timestamp({ withTimezone: true, mode: "date" }),
-	refreshTokenExpiresAt: timestamp({ withTimezone: true, mode: "date" }),
-	scope: text(),
-	password: text(),
-	createdAt: createdAt(),
-	updatedAt: updatedAt(),
-});
+export const accounts = pgTable(
+	"accounts",
+	{
+		id: text().primaryKey(),
+		accountId: text().notNull(),
+		providerId: text().notNull(),
+		userId: text()
+			.notNull()
+			.references(() => users.id, { onDelete: "cascade" }),
+		accessToken: text(),
+		refreshToken: text(),
+		idToken: text(),
+		accessTokenExpiresAt: timestamp({ withTimezone: true, mode: "date" }),
+		refreshTokenExpiresAt: timestamp({ withTimezone: true, mode: "date" }),
+		scope: text(),
+		password: text(),
+		createdAt: createdAt(),
+		updatedAt: updatedAt(),
+	},
+	(t) => [uniqueIndex("accounts_provider_account").on(t.providerId, t.accountId)],
+);
 
 export const verifications = pgTable("verifications", {
 	id: text().primaryKey(),

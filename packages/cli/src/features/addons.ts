@@ -458,6 +458,8 @@ export const cache: Feature = {
   with \`cache.delPrefix(orgKey(orgId))\`.
 - Rate-limit a route with \`middleware: [limitRequests({ name, windowMs, max })]\` from
   \`#core/http/rate-limit\` (per caller IP, or per \`key\`); past the limit it answers 429 RATE_LIMITED.
+- Make a write safe to retry with \`middleware: [idempotent()]\` from \`#core/http/idempotency\`: a repeated
+  \`Idempotency-Key\` gets the first response again; 409 while the first runs, 422 for another body.
 - \`CACHE_DRIVER\` picks the store (Redis by default; tests use memory). Values must be JSON.
 `,
 		},
@@ -519,7 +521,7 @@ export const admin: Feature = {
 			slot: "routes",
 			order: 2,
 			content:
-				'if (name === "admin") app.on(["GET", "POST"], `${API_PREFIX}/auth/*`, (c) =>\n\tstaffAuth.handler(withClientIp(c.req.raw, clientIp(c, { trustedHops: env.TRUSTED_PROXY_HOPS }))),\n);',
+				'if (name === "admin") app.on(["GET", "POST"], `${API_PREFIX}/auth/*`, (c) =>\n\tstaffAuth.handler(withClientIp(c.req.raw, clientIp(c))),\n);',
 		},
 		{
 			// every other admin /api route needs a staff principal
@@ -1151,6 +1153,13 @@ export const email: Feature = {
 		},
 	},
 	slots: [
+		{
+			// the unsubscribe token is the credential for that link
+			file: "src/core/http/redact.ts",
+			slot: "secret-paths",
+			when: ["db"],
+			content: '"/api/email/unsubscribe/:token",',
+		},
 		{
 			file: "AGENTS.md",
 			slot: "sections",

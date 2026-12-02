@@ -11,6 +11,7 @@ import { emailDelivery } from "./codemods/email-delivery.ts";
 import { emailV2 } from "./codemods/email-v2.ts";
 import { errorOptions } from "./codemods/error-options.ts";
 import { frameworkTests } from "./codemods/framework-tests.ts";
+import { httpHardening } from "./codemods/http-hardening.ts";
 import { httpLimits } from "./codemods/http-limits.ts";
 import { httpPackage } from "./codemods/http-package.ts";
 import { jobsDrivers } from "./codemods/jobs-drivers.ts";
@@ -58,4 +59,5 @@ export const CODEMODS: readonly Codemod[] = [
 	schemaUrlCodemod,
 	emailDelivery,
 	notificationRoutesFactory,
+	httpHardening,
 ];
