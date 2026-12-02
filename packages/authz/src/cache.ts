@@ -1,4 +1,3 @@
-import type { Cache } from "@tatara/cache";
 import type { EffectivePermissions } from "./types.ts";
 
 export interface PermissionCache {
@@ -33,9 +32,17 @@ export type PermissionInvalidation =
 	| { kind: "member"; userId: string; orgId?: string }
 	| { kind: "all" };
 
-/** What the permission cache uses of a `Cache`; `getMany` is optional for caches that predate it. */
-export type PermissionSharedCache = Pick<Cache, "get" | "set" | "increment"> &
-	Partial<Pick<Cache, "getMany">>;
+/**
+ * What the permission cache uses of a `@tatara/cache` Cache, spelled out so authz needs no import
+ * of it (an ejected copy must compile without the cache package); `getMany` is optional for
+ * caches that predate it.
+ */
+export interface PermissionSharedCache {
+	get<T>(key: string): Promise<T | null>;
+	getMany?<T>(keys: string[]): Promise<(T | null)[]>;
+	set<T>(key: string, value: T, options?: { ttlMs?: number }): Promise<void>;
+	increment(key: string, options?: { by?: number; ttlMs?: number }): Promise<number>;
+}
 
 export interface PermissionCacheOptions {
 	sharedCache?: PermissionSharedCache;
