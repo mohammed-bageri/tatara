@@ -386,16 +386,20 @@ describe("suppression reasons", () => {
 describe("batch lease renewal", () => {
 	it("renews lease per job to prevent expiration on slow batches", async () => {
 		const store = memoryEmailQueueStore();
-		let clock = new Date("2026-01-01T10:00:00Z");
-		const sent: string[] = [];
-		let sendDelay = 0;
+		const originalUpdate = store.update.bind(store);
+		const updateCalls: Array<{ id: string; patch: EmailJobPatch }> = [];
 
+		vi.spyOn(store, "update").mockImplementation(async (id, patch) => {
+			updateCalls.push({ id, patch });
+			return originalUpdate(id, patch);
+		});
+
+		let clock = new Date("2026-01-01T10:00:00Z");
 		const mailer = {
-			send: vi.fn(async (m: EmailMessage): Promise<{ id: string | null }> => {
-				// Simulate slow send
-				await new Promise((resolve) => setTimeout(resolve, sendDelay));
-				sent.push(m.to);
-				return { id: `<msg-${sent.length}>` };
+			send: vi.fn(async (): Promise<{ id: string | null }> => {
+				// Simulate time passing during send
+				clock = new Date(clock.getTime() + 10_000); // 10 seconds per send
+				return { id: `<msg-${Date.now()}>` };
 			}),
 		};
 
@@ -419,19 +423,11 @@ describe("batch lease renewal", () => {
 			});
 		}
 
-		// Set delay to 40 seconds per send (3 jobs = 120 seconds total, exceeds 1 min lease)
-		sendDelay = 40_000;
+		await queue.process({ limit: 3 });
 
-		// Start processing
-		const processPromise = queue.process({ limit: 3 });
-
-		// Advance time during processing
-		clock = new Date("2026-01-01T10:02:30Z"); // 2.5 minutes later
-
-		await processPromise;
-
-		// All jobs should complete without being reclaimed
-		expect(sent).toHaveLength(3);
+		// Verify lease was renewed for each job before processing
+		const leaseRenewals = updateCalls.filter((call) => call.patch.claimedUntil);
+		expect(leaseRenewals.length).toBeGreaterThanOrEqual(3);
 		expect(mailer.send).toHaveBeenCalledTimes(3);
 	});
 });
