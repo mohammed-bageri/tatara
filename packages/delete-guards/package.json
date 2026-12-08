@@ -1,6 +1,6 @@
 {
 	"name": "@tatara/delete-guards",
-	"version": "0.0.0",
+	"version": "0.1.0",
 	"description": "tatara delete guards: modules veto deleting another module's records, discovered through tatara.json",
 	"type": "module",
 	"license": "MIT",
@@ -24,7 +24,7 @@
 		"typecheck": "tsc --noEmit"
 	},
 	"peerDependencies": {
-		"@tatara/http": "^0.8.1"
+		"@tatara/http": "^0.9.0"
 	},
 	"devDependencies": {
 		"@hono/zod-openapi": "^1.6.3",

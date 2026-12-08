@@ -1,5 +1,11 @@
 # @tatara/i18n
 
+## 0.5.1
+
+### Patch Changes
+
+- 63f12a9: `t()` and `pick()` resolve the language first, so "ar-SA" or "AR" find the Arabic text.
+
 ## 0.5.0
 
 ### Minor Changes

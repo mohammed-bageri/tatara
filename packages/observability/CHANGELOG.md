@@ -1,5 +1,17 @@
 # @tatara/observability
 
+## 0.5.0
+
+### Minor Changes
+
+- 63f12a9: `counter`, `histogram` and `gauge` metric helpers (usable before `startTelemetry`), `instrumentMailer` for `tatara.email.*` metrics, and a `logs` option that exports log records over OTLP to the same endpoint (or none with `false`).
+
+### Patch Changes
+
+- Updated dependencies [63f12a9]
+- Updated dependencies [63f12a9]
+  - @tatara/core@0.2.3
+
 ## 0.4.0
 
 ### Minor Changes

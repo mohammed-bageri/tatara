@@ -1,5 +1,27 @@
 # @tatara/email
 
+## 0.5.0
+
+### Minor Changes
+
+- 63f12a9: Breaking for custom stores: `EmailQueueStore.update(id, patch, lease?)` now returns whether it updated, and with `lease` updates only a "processing" job whose `claimedUntil` equals it. The queue renews a batch's leases once half spent and makes every status change conditional on its lease, so a reclaimed job isn't sent or overwritten by the old worker. After a successful send, a failing status update or send-log write is logged instead of retrying the email.
+- 63f12a9: Drizzle (`@tatara/email/drizzle`) and Prisma (`@tatara/email/prisma`) queue and suppression stores, with lease-conditional updates. A bounce or complaint now replaces an existing "unsubscribed" suppression (custom `SuppressionStore.add` must do the same). New: `messageVariables`/`renderMessage` for pre-rendered mail, `runEmailQueue`, `memoryReplayGuard`, `appendUnsubscribeLink`; rendered content may carry headers, tags and priority.
+
+### Patch Changes
+
+- 63f12a9: - keycloak: optional `jwksUrl`; a token is a service account only with `client_id`/`clientId` and the matching `service-account-<client>` username; concurrent first requests create one user and one account, other database errors are thrown.
+  - cache: `ttl(key)`. http: `rateLimit` sends the seconds left in the window as Retry-After when the counter has `ttl`.
+  - ai: OpenAI SDK retries off; `finishReason`; `MAX_TOKENS` error; usage and cost kept on errors; embeddings report usage and cost, batch Gemini requests, and fail on missing vectors; `timeout` and `signal`. Custom providers' `embed` now returns `{ embeddings, usage? }`.
+  - storage: `publicUrl` encodes keys; a failed bucket check is retried; S3 creates a bucket only when it is missing (404).
+  - testing: `cleanDatabase` also restarts used sequences of empty tables.
+  - email, notifications: Mailgun, Twilio and FCM requests time out (10s default).
+  - cli: Postgres apps run `src/core/db/connection.ts` on every new connection; Temporal apps build on `node:24-slim`, others stay on Alpine; `KEYCLOAK_JWKS_URL`.
+- 63f12a9: `@tatara/core` holds the shared primitives: `withTimeout` and `TimeoutError`, `sleep`, `backoff` (jittered exponential, or listed delays) and `retry`, and `createLock`/`Lock` (renewal, and an AbortSignal when the lock is lost). The cache's `lock`, jobs' `withLock` (now with `renew`) and new `redisLock`, the events relay and realtime timeouts, and the email, AI and job retries use them. Job and event retries add up to 20% jitter. `backoffDelay` from `@tatara/jobs` is deprecated. `@tatara/cache` and `@tatara/ai` now peer on `@tatara/core`.
+- 63f12a9: An "unsubscribed" suppression cancels only jobs with an unsubscribe link; bounces and complaints still cancel every job. The layout drops a `primaryColor` that isn't a hex or named color, and a `language` that isn't a language tag.
+- Updated dependencies [63f12a9]
+- Updated dependencies [63f12a9]
+  - @tatara/core@0.2.3
+
 ## 0.4.2
 
 ### Patch Changes

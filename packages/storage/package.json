@@ -1,6 +1,6 @@
 {
 	"name": "@tatara/storage",
-	"version": "0.3.3",
+	"version": "0.4.0",
 	"description": "tatara storage: a Storage contract with local, S3 and GCS drivers, upload keys, validation and orphan reconciliation",
 	"type": "module",
 	"license": "MIT",
@@ -40,7 +40,7 @@
 		"@aws-sdk/s3-presigned-post": "^3.1152.0",
 		"@aws-sdk/s3-request-presigner": "^3.1152.0",
 		"@google-cloud/storage": "^7.19.0",
-		"@tatara/core": "^0.2.1",
+		"@tatara/core": "^0.2.3",
 		"zod": "^4.6.7"
 	},
 	"devDependencies": {

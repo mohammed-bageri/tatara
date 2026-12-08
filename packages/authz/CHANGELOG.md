@@ -1,5 +1,39 @@
 # @tatara/authz
 
+## 0.12.0
+
+### Minor Changes
+
+- 63f12a9: API keys: `createApiKeys({ store })` issues `tk_<id>_<secret>` keys (only a hash stored), org-bound, with scopes, expiry, revoke and throttled `lastUsedAt`; `resolver` reads `x-api-key` or a `Bearer tk_…` and yields a `kind: "service"` principal. `apiKeyRoutes(keys, { read, manage, orgOf, refusedScopes })` lists, creates and revokes. `Principal.scopes`: authz grants a principal with scopes exactly those (scoped actions at `org` unless named) and nothing from roles or overlays; `authz.refusedScopes(principal, scopes, except)` says which a creator may not hand out.
+- 63f12a9: Add `@tatara/audit`: an org-scoped, append-only log. `audit(tx, entry)` writes inside the caller's transaction (or on its own without one); actions are declared per module with `defineAuditActions` and an action outside the catalog throws; the actor comes from the request's principal (user or service) or is the system. `list(orgId, { actorId, actorKind, actions: ["projects.*"], targetKind, targetId, from, to, cursor, limit })` pages newest first; `purge()` and the `audit:purge` command apply `retentionDays` (365). A `dedupeKey` the org already has is dropped. Drizzle (Postgres, MySQL) and Prisma stores, a memory store for tests, and `auditRoutes(audit, { guard })` (`GET /`, `GET /actions`). `@tatara/authz` gains `onAudit`, called after each change is written to its own log; `fromAuthzChange` and `authzAuditActions` map those changes into the audit log.
+- 63f12a9: Breaking: assigning roles needs `member:assign-roles` and granting/denying overlays needs `member:grant` (was `member:update`). The built-in `admin` role gets both; app-defined built-in roles that should hand out access must add them.
+  
+  Fixes: a revoke racing a permission read could be cached for the cache TTL; Drizzle `createRole`/`updateRole` now run in a transaction; `assignRole` refuses users the app says cannot hold roles. `/authorization/audit` takes `cursor` and `limit`. `OrgRequiredError` is the one from `@tatara/auth`.
+
+### Patch Changes
+
+- 63f12a9: Role grants and overlays made without an acting user (CLI commands, org-creation hooks) are audited as `system` instead of not at all.
+- 63f12a9: `addRolesToMembers` reads and writes every member in one step each through new optional `AuthzStore` methods (`memberRoleIds`, `addMemberRoles`, `writeAudits`), implemented by the memory, Drizzle and Prisma stores: 100 members take 4 store calls instead of 701. A store without them goes member by member as before, and a failed batch write falls back to it so each failing member is skipped with its reason.
+- 63f12a9: The shared permission cache type is spelled out instead of imported from `@tatara/cache`, so an ejected authz compiles in apps without the cache add-on.
+- 63f12a9: `cache.getMany(keys)` reads many keys in one round trip (Redis `MGET`, one Postgres query); a `CacheStore` without the new optional `getMany` falls back to one `get` per key. With a shared cache, an authz check now reads its four version counters and the cached permission set in one `getMany` instead of 4–5 commands over two round trips (`pnpm bench:authz`: about 200–330 → 80–90 µs per check on a local Redis). Cached sets move to `authz:p2:` keys; old entries expire on their own.
+- Updated dependencies [63f12a9]
+- Updated dependencies [63f12a9]
+- Updated dependencies [63f12a9]
+- Updated dependencies [63f12a9]
+- Updated dependencies [63f12a9]
+- Updated dependencies [63f12a9]
+- Updated dependencies [63f12a9]
+- Updated dependencies [63f12a9]
+- Updated dependencies [63f12a9]
+- Updated dependencies [63f12a9]
+- Updated dependencies [63f12a9]
+- Updated dependencies [63f12a9]
+  - @tatara/auth@0.8.0
+  - @tatara/cache@0.3.0
+  - @tatara/http@0.9.0
+  - @tatara/core@0.2.3
+  - @tatara/db@0.5.0
+
 ## 0.11.5
 
 ### Patch Changes

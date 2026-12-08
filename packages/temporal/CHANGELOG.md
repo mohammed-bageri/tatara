@@ -1,5 +1,15 @@
 # @tatara/temporal
 
+## 0.1.2
+
+### Patch Changes
+
+- 63f12a9: Generated database, cache and outbox pools close in the `close` shutdown phase, after servers and workers drain. Packages that use shutdown phases peer on `@tatara/core` ^0.2.3.
+- 63f12a9: The Temporal client connection closes in the shutdown's close phase, after HTTP servers and workers drained, though it is opened on first use; the worker drains in the drain phase.
+- Updated dependencies [63f12a9]
+- Updated dependencies [63f12a9]
+  - @tatara/core@0.2.3
+
 ## 0.1.1
 
 ### Patch Changes
