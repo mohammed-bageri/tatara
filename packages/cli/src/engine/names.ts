@@ -17,6 +17,8 @@ export interface Names {
 	pluralSnake: string;
 	/** Billing account */
 	title: string;
+	/** "a" or "an", for the kebab name read aloud */
+	article: "a" | "an";
 }
 
 export function words(input: string): string[] {
@@ -61,6 +63,13 @@ export function pluralize(word: string): string {
 	return `${word}s`;
 }
 
+/** By sound, roughly: "an invoice", "a user", "a unit", "an hour". */
+export function article(word: string): "a" | "an" {
+	if (/^(hour|honest|honou?r|heir)/.test(word)) return "an";
+	if (/^(uni|us[aeiu]|uti|ure|eu|one\b|once)/.test(word)) return "a";
+	return /^[aeiou]/.test(word) ? "an" : "a";
+}
+
 const cap = (w: string) => w.charAt(0).toUpperCase() + w.slice(1);
 
 function fromWords(parts: string[]) {
@@ -86,6 +95,7 @@ export function names(input: string): Names {
 		pluralCamel: plural.camel,
 		pluralSnake: plural.snake,
 		title: cap(parts.join(" ")),
+		article: article(parts[0] ?? ""),
 	};
 }
 
@@ -100,5 +110,6 @@ export function applyNames(text: string, prefix: string, n: Names): string {
 		.replaceAll(`__${prefix}Pascal__`, n.pascal)
 		.replaceAll(`__${prefix}Camel__`, n.camel)
 		.replaceAll(`__${prefix}Snake__`, n.snake)
-		.replaceAll(`__${prefix}Title__`, n.title);
+		.replaceAll(`__${prefix}Title__`, n.title)
+		.replaceAll(`__${prefix}Article__`, n.article);
 }

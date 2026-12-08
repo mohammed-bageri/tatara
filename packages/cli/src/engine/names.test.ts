@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { applyNames, names, pluralize } from "./names.ts";
+import { applyNames, article, names, pluralize } from "./names.ts";
 
 describe("names", () => {
 	it("derives every case from any input style", () => {
@@ -43,5 +43,18 @@ describe("names", () => {
 		expect(applyNames("__namePluralCamel__ __nameCamel__ __nameKebab__", "name", n)).toBe(
 			"lineItems lineItem line-item",
 		);
+	});
+
+	it("picks the article by sound", () => {
+		expect(["invoice", "order", "hour", "user", "unit", "update", "project", "euro"].map(article)).toEqual([
+			"an",
+			"an",
+			"an",
+			"a",
+			"a",
+			"an",
+			"a",
+			"a",
+		]);
 	});
 });

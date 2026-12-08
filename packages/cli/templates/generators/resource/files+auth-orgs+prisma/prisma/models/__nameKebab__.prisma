@@ -1,0 +1,12 @@
+model __namePascal__ {
+  id          String   @id @db.VarChar(36)
+  /// the organization that owns the row: every query filters by it
+  orgId       String   @map("org_id") @db.VarChar(255)
+  name        String   @db.VarChar(200)
+  description String?  @db.Text
+  createdAt   DateTime @default(now()) @map("created_at")
+  updatedAt   DateTime @default(now()) @updatedAt @map("updated_at")
+
+  @@index([orgId])
+  @@map("__namePluralSnake__")
+}

@@ -188,4 +188,13 @@ export const SCENARIOS: Scenario[] = [
 		addons: ["authz", "admin"],
 		pm: "pnpm",
 	}),
+	// organizations without the authz add-on: resources still scope every row to the caller's org
+	scenario("ba-orgs-no-authz", {
+		orm: "drizzle",
+		database: "postgres",
+		auth: "better-auth",
+		authMethods: ["password", "orgs"],
+		addons: [],
+		pm: "pnpm",
+	}),
 ];
