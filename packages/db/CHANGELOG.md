@@ -1,5 +1,18 @@
 # @tatara/db
 
+## 0.5.0
+
+### Minor Changes
+
+- 63f12a9: `withNamedLock(db, names, fn, { timeoutMs, signal })`: named locks across processes on Postgres (advisory locks with `lock_timeout`) and MySQL (`GET_LOCK`), for `pg` and mysql2/mariadb pools, Drizzle and Prisma clients. Rejects with `NamedLockTimeoutError` when the wait runs out, and with `NamedLockLostError` when the lock's connection dies mid-work.
+
+### Patch Changes
+
+- 63f12a9: The Postgres command ledger's deploy lock waits at most 10 minutes (`commandLedger(url, { lockTimeoutMs })`), as on MySQL, then fails with "another deploy is still running" instead of waiting forever.
+- Updated dependencies [63f12a9]
+- Updated dependencies [63f12a9]
+  - @tatara/core@0.2.3
+
 ## 0.4.0
 
 ### Minor Changes

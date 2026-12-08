@@ -1,5 +1,32 @@
 # @tatara/notifications
 
+## 0.5.0
+
+### Minor Changes
+
+- 63f12a9: Notification categories (`defineNotificationCategory`, with default channels, urgency, `required` and digest mode) and per-user, per-org preferences (`createNotificationPreferences`): channel switches per category, quiet hours with a timezone, and hourly or daily email digests. `createNotifier({ preferences })` asks them after `allow`; urgent notifications and in-app go at once, held channels wait in the preference store until `release()` sends them, and the new `notifications.digest` consumer sends each digest as one email. Memory, Drizzle (pg/mysql) and Prisma preference stores. New `@tatara/notifications/routes`: `notificationRoutes()` serves the inbox, push tokens and `GET|PATCH /preferences`.
+
+### Patch Changes
+
+- 63f12a9: - keycloak: optional `jwksUrl`; a token is a service account only with `client_id`/`clientId` and the matching `service-account-<client>` username; concurrent first requests create one user and one account, other database errors are thrown.
+  - cache: `ttl(key)`. http: `rateLimit` sends the seconds left in the window as Retry-After when the counter has `ttl`.
+  - ai: OpenAI SDK retries off; `finishReason`; `MAX_TOKENS` error; usage and cost kept on errors; embeddings report usage and cost, batch Gemini requests, and fail on missing vectors; `timeout` and `signal`. Custom providers' `embed` now returns `{ embeddings, usage? }`.
+  - storage: `publicUrl` encodes keys; a failed bucket check is retried; S3 creates a bucket only when it is missing (404).
+  - testing: `cleanDatabase` also restarts used sequences of empty tables.
+  - email, notifications: Mailgun, Twilio and FCM requests time out (10s default).
+  - cli: Postgres apps run `src/core/db/connection.ts` on every new connection; Temporal apps build on `node:24-slim`, others stay on Alpine; `KEYCLOAK_JWKS_URL`.
+- 63f12a9: `notify()` queues the schema-parsed data (defaults and transforms applied), not the raw input. Senders' `SendOptions` now also carry `orgId` and `language`.
+- Updated dependencies [63f12a9]
+- Updated dependencies [63f12a9]
+- Updated dependencies [63f12a9]
+- Updated dependencies [63f12a9]
+- Updated dependencies [63f12a9]
+- Updated dependencies [63f12a9]
+- Updated dependencies [63f12a9]
+  - @tatara/auth@0.8.0
+  - @tatara/http@0.9.0
+  - @tatara/core@0.2.3
+
 ## 0.4.2
 
 ### Patch Changes

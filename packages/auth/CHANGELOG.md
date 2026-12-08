@@ -1,5 +1,22 @@
 # @tatara/auth
 
+## 0.8.0
+
+### Minor Changes
+
+- 63f12a9: API keys: `createApiKeys({ store })` issues `tk_<id>_<secret>` keys (only a hash stored), org-bound, with scopes, expiry, revoke and throttled `lastUsedAt`; `resolver` reads `x-api-key` or a `Bearer tk_…` and yields a `kind: "service"` principal. `apiKeyRoutes(keys, { read, manage, orgOf, refusedScopes })` lists, creates and revokes. `Principal.scopes`: authz grants a principal with scopes exactly those (scoped actions at `org` unless named) and nothing from roles or overlays; `authz.refusedScopes(principal, scopes, except)` says which a creator may not hand out.
+
+### Patch Changes
+
+- Updated dependencies [63f12a9]
+- Updated dependencies [63f12a9]
+- Updated dependencies [63f12a9]
+- Updated dependencies [63f12a9]
+- Updated dependencies [63f12a9]
+- Updated dependencies [63f12a9]
+  - @tatara/http@0.9.0
+  - @tatara/core@0.2.3
+
 ## 0.7.2
 
 ### Patch Changes

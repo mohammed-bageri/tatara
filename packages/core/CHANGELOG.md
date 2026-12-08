@@ -1,5 +1,12 @@
 # @tatara/core
 
+## 0.2.3
+
+### Patch Changes
+
+- 63f12a9: `@tatara/core` holds the shared primitives: `withTimeout` and `TimeoutError`, `sleep`, `backoff` (jittered exponential, or listed delays) and `retry`, and `createLock`/`Lock` (renewal, and an AbortSignal when the lock is lost). The cache's `lock`, jobs' `withLock` (now with `renew`) and new `redisLock`, the events relay and realtime timeouts, and the email, AI and job retries use them. Job and event retries add up to 20% jitter. `backoffDelay` from `@tatara/jobs` is deprecated. `@tatara/cache` and `@tatara/ai` now peer on `@tatara/core`.
+- 63f12a9: Shutdown hooks take `{ phase: "drain" | "close", timeoutMs }`: every drain hook runs before any close hook, and a hung hook is given up after its timeout (`hookTimeoutMs`, default 10 s) and counted failed. `handleSignals` registers its listeners once; a second `shutdown()` waits for the first. `isShuttingDown()`; `/ready` reports not ready once shutdown starts, and a readiness check that hangs past `checkTimeoutMs` (default 2 s) counts as `timeout`.
+
 ## 0.2.2
 
 ### Patch Changes

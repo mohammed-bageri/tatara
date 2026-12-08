@@ -1,6 +1,6 @@
 {
 	"name": "@tatara/entitlements",
-	"version": "0.0.0",
+	"version": "0.1.0",
 	"description": "tatara entitlements: features and limits per org, granted by plans and overrides, with guards and routes",
 	"type": "module",
 	"license": "MIT",
@@ -41,10 +41,10 @@
 	},
 	"peerDependencies": {
 		"@hono/zod-openapi": "^1.6.3",
-		"@tatara/auth": "^0.7.2",
-		"@tatara/cache": "^0.2.1",
-		"@tatara/core": "^0.2.2",
-		"@tatara/http": "^0.8.1",
+		"@tatara/auth": "^0.8.0",
+		"@tatara/cache": "^0.3.0",
+		"@tatara/core": "^0.2.3",
+		"@tatara/http": "^0.9.0",
 		"drizzle-orm": "^0.45.4",
 		"hono": "^4.13.13",
 		"zod": "^4.6.7"

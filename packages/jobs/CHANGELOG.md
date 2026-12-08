@@ -1,5 +1,23 @@
 # @tatara/jobs
 
+## 0.6.0
+
+### Minor Changes
+
+- 63f12a9: Trace context across enqueue → consumer: with `@opentelemetry/api` installed (an optional peer) and an SDK started, `enqueue` stores the W3C `traceparent` in the job's `meta`, and each delivery runs in a `job <topic>` consumer span of that trace. Records `tatara.job.enqueued` and `tatara.job.duration` (by topic and outcome). The Postgres driver adds a `meta` column to `tatara.jobs`.
+- 63f12a9: `enqueue(topic, data, { unique: { key, ttlMs } })` stores one job per topic and key while it waits or runs (and `ttlMs` after it succeeded) and returns the holder's id; `jobs.cancel(jobId)` removes a waiting job or aborts a running one without retrying it; a consumer's `timeoutMs` aborts `ctx.signal` and fails the attempt with `JobTimeoutError`. Unique keys and cancel work on the inline, Postgres and BullMQ drivers; Kafka throws `UnsupportedJobFeatureError`. Timeouts work on every driver.
+
+### Patch Changes
+
+- 63f12a9: Generated database, cache and outbox pools close in the `close` shutdown phase, after servers and workers drain. Packages that use shutdown phases peer on `@tatara/core` ^0.2.3.
+- 63f12a9: `@tatara/core` holds the shared primitives: `withTimeout` and `TimeoutError`, `sleep`, `backoff` (jittered exponential, or listed delays) and `retry`, and `createLock`/`Lock` (renewal, and an AbortSignal when the lock is lost). The cache's `lock`, jobs' `withLock` (now with `renew`) and new `redisLock`, the events relay and realtime timeouts, and the email, AI and job retries use them. Job and event retries add up to 20% jitter. `backoffDelay` from `@tatara/jobs` is deprecated. `@tatara/cache` and `@tatara/ai` now peer on `@tatara/core`.
+- 63f12a9: Events on the Postgres jobs driver are no longer a double outbox. With the new `jobsExecutor` option (generated apps pass `inTransaction`), `emit` writes the `events.dispatch` job in the caller's transaction and stores the event as published, so the relay skips it; the relay writes jobs for other unpublished events in its own transaction. Each event is published exactly once. Other drivers are unchanged. Jobs: `JobDriver.transactional` (true on Postgres) and `jobs.enqueueMany(topic, payloads, options)`, one write for many jobs. Event stores: optional `insertPublishedEvents`, and `relayBatch` passes its transaction to `publish`.
+- 63f12a9: Postgres driver: a send notifies (`pg_notify`, delivered on commit) and workers LISTEN on a connection of their own, so a job runs without waiting for the next poll. While listening, an idle worker sleeps until the next delayed job is due, at most `idlePollMs` (default 5 s); without a pool to listen on, with `listen: false`, or while the listener is down, it polls every `pollMs` (500 ms) as before. Dead jobs older than `deadRetentionMs` (default 30 days, `null` keeps them) are deleted hourly by the workers, in batches; `driver.purge()` runs it on demand. Completed jobs are still deleted when they finish.
+- 63f12a9: Redis, BullMQ queue and Kafka producer connections close in the shutdown's close phase, after the worker and cron drained. The cron hook waits for runs in flight. A BullMQ job that keeps stalling goes to `onDeadLetter` and `<name>-dead` instead of only BullMQ's failed set (`bullmqDriver({ worker: { lockDuration, stalledInterval, maxStalledCount } })` tunes stall detection). The inline driver dead-letters a job whose consumer loader failed, instead of an unhandled rejection and a `drain()` that never resolves, and loads the consumers again on the next send.
+- Updated dependencies [63f12a9]
+- Updated dependencies [63f12a9]
+  - @tatara/core@0.2.3
+
 ## 0.5.3
 
 ### Patch Changes

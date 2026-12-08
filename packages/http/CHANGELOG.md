@@ -1,5 +1,26 @@
 # @tatara/http
 
+## 0.9.0
+
+### Minor Changes
+
+- 63f12a9: - keycloak: optional `jwksUrl`; a token is a service account only with `client_id`/`clientId` and the matching `service-account-<client>` username; concurrent first requests create one user and one account, other database errors are thrown.
+  - cache: `ttl(key)`. http: `rateLimit` sends the seconds left in the window as Retry-After when the counter has `ttl`.
+  - ai: OpenAI SDK retries off; `finishReason`; `MAX_TOKENS` error; usage and cost kept on errors; embeddings report usage and cost, batch Gemini requests, and fail on missing vectors; `timeout` and `signal`. Custom providers' `embed` now returns `{ embeddings, usage? }`.
+  - storage: `publicUrl` encodes keys; a failed bucket check is retried; S3 creates a bucket only when it is missing (404).
+  - testing: `cleanDatabase` also restarts used sequences of empty tables.
+  - email, notifications: Mailgun, Twilio and FCM requests time out (10s default).
+  - cli: Postgres apps run `src/core/db/connection.ts` on every new connection; Temporal apps build on `node:24-slim`, others stay on Alpine; `KEYCLOAK_JWKS_URL`.
+- 63f12a9: `createApp({ trustProxy })` makes `clientIp(c)` (no options) follow the app's trusted hops or proxy header, and adds `ip` to the request log. `requireOriginSecret({ secret })` refuses requests without the edge's secret header (timing-safe; several secrets while rotating; no-op unset). `redactSecretPaths(["/api/invitations/:code"])` for `redactPath` in logs and traces. `idempotency({ store, scope })` replays responses per Idempotency-Key and caller (409 in flight, 422 for another body, 5xx not kept, store keys hashed, large or streamed responses not kept). `jsonWithEtag(c, data, { version })`, `weakEtag`, `etagMatches` for 304s.
+
+### Patch Changes
+
+- 63f12a9: Generated database, cache and outbox pools close in the `close` shutdown phase, after servers and workers drain. Packages that use shutdown phases peer on `@tatara/core` ^0.2.3.
+- 63f12a9: `startServer` drains in the shutdown's drain phase, before connections the app opened lazily close; idle keep-alive connections close at once and connections still busy after `drainTimeoutMs` (default 10 s) are dropped, so a hung request can't hold shutdown open.
+- Updated dependencies [63f12a9]
+- Updated dependencies [63f12a9]
+  - @tatara/core@0.2.3
+
 ## 0.8.1
 
 ### Patch Changes

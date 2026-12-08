@@ -1,6 +1,6 @@
 {
 	"name": "@tatara/notifications",
-	"version": "0.4.2",
+	"version": "0.5.0",
 	"description": "tatara notifications: one notify for in-app, email, SMS and push, with per-user preferences, quiet hours and digests, delivered through jobs",
 	"type": "module",
 	"license": "MIT",
@@ -36,12 +36,12 @@
 		"typecheck": "tsc --noEmit"
 	},
 	"peerDependencies": {
-		"@tatara/core": "^0.2.1",
+		"@tatara/core": "^0.2.3",
 		"zod": "^4.6.7",
 		"drizzle-orm": "^0.45.4",
 		"@hono/zod-openapi": "^1.6.3",
-		"@tatara/auth": "^0.7.2",
-		"@tatara/http": "^0.8.1",
+		"@tatara/auth": "^0.8.0",
+		"@tatara/http": "^0.9.0",
 		"hono": "^4.13.13"
 	},
 	"peerDependenciesMeta": {
