@@ -46,15 +46,8 @@ describe("names", () => {
 	});
 
 	it("picks the article by sound", () => {
-		expect(["invoice", "order", "hour", "user", "unit", "update", "project", "euro"].map(article)).toEqual([
-			"an",
-			"an",
-			"an",
-			"a",
-			"a",
-			"an",
-			"a",
-			"a",
-		]);
+		expect(
+			["invoice", "order", "hour", "user", "unit", "update", "project", "euro"].map(article),
+		).toEqual(["an", "an", "an", "a", "a", "an", "a", "a"]);
 	});
 });

@@ -66,7 +66,10 @@ describe("resource generator with organizations", () => {
 			module: "billing",
 			skipPostProcess: true,
 		});
-		const routes = readFileSync(join(made.root, "src/modules/billing/routes/invoice.routes.ts"), "utf8");
+		const routes = readFileSync(
+			join(made.root, "src/modules/billing/routes/invoice.routes.ts"),
+			"utf8",
+		);
 		expect(routes).toMatch(/"Get an invoice"/);
 		expect(made.routes()).toMatch(/"Get a project"/);
 	});

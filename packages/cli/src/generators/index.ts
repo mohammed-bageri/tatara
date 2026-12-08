@@ -87,7 +87,10 @@ function guardSlots(project: Project, n: Names): SlotFill[] {
 		// org-scoped data needs the org even without permissions: requireOrg also requires a session
 		add("imports", 'import { requireOrg } from "#modules/users/services/auth";');
 		for (const route of Object.keys(ACTIONS)) {
-			add(`guard-${route}`, "middleware: [requireOrg()] as const,\nsecurity: [{ bearerAuth: [] }],");
+			add(
+				`guard-${route}`,
+				"middleware: [requireOrg()] as const,\nsecurity: [{ bearerAuth: [] }],",
+			);
 		}
 		add("auth-errors", "...errorResponses(401, 403),");
 	} else if (project.has("auth")) {
