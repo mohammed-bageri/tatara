@@ -83,6 +83,16 @@ function guardSlots(project: Project, n: Names): SlotFill[] {
 			);
 		}
 		add("auth-errors", "...errorResponses(401, 403),");
+	} else if (project.has("auth-orgs")) {
+		// org-scoped data needs the org even without permissions: requireOrg also requires a session
+		add("imports", 'import { requireOrg } from "#modules/users/services/auth";');
+		for (const route of Object.keys(ACTIONS)) {
+			add(
+				`guard-${route}`,
+				"middleware: [requireOrg()] as const,\nsecurity: [{ bearerAuth: [] }],",
+			);
+		}
+		add("auth-errors", "...errorResponses(401, 403),");
 	} else if (project.has("auth")) {
 		add("imports", 'import { requireAuth } from "@tatara/auth";');
 		for (const route of Object.keys(ACTIONS)) {
@@ -151,6 +161,29 @@ function testSlots(project: Project, n: Names): SlotFill[] {
 	} else {
 		fills.push({ slot: "test-auth", order: 2, content: "Object.assign(headers, await asUser());" });
 	}
+	if (project.has("auth-orgs")) {
+		const permissions = project.has("authz")
+			? `, permissions: [${["read", "update", "delete"].map((a) => `"${n.kebab}:${a}"`).join(", ")}]`
+			: "";
+		fills.push({
+			slot: "test-cases",
+			order: 4,
+			content: [
+				"",
+				`it("hides one org's ${n.pluralKebab} from another org", async () => {`,
+				`	const created = await api.post<${n.pascal}Body>(path, { name: "Ours" }, { headers });`,
+				`	const other = await asUser({ orgId: "another-org"${permissions} });`,
+				"	const list = await api.get<{ data: unknown[] }>(path, { headers: other });",
+				"	expect(list.body.data).toEqual([]);",
+				"	const url = `${path}/${created.body.data.id}`;",
+				"	expect((await api.get(url, { headers: other })).status).toBe(404);",
+				'	expect((await api.patch(url, { name: "Theirs" }, { headers: other })).status).toBe(404);',
+				"	expect((await api.delete(url, { headers: other })).status).toBe(404);",
+				"	expect((await api.get(url, { headers })).status).toBe(200);",
+				"});",
+			].join("\n"),
+		});
+	}
 	return fills;
 }
 
@@ -213,7 +246,8 @@ export async function generate(
 					.slice(1)
 					.every((id) => selected.has(id)),
 		)
-		.sort();
+		// a file in a more specific folder (more features) replaces the same file from a less specific one
+		.sort((a, b) => a.split("+").length - b.split("+").length || a.localeCompare(b));
 
 	const fills = [
 		...guardSlots(project, n),

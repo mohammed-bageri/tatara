@@ -54,7 +54,7 @@ router.openapi(
 		method: "get",
 		path: "/{id}",
 		tags,
-		summary: "Get a __nameKebab__",
+		summary: "Get __nameArticle__ __nameKebab__",
 		// tatara:slot guard-read
 		request: { params: __nameCamel__ParamsSchema },
 		responses: {
@@ -71,7 +71,7 @@ router.openapi(
 		method: "post",
 		path: "/",
 		tags,
-		summary: "Create a __nameKebab__",
+		summary: "Create __nameArticle__ __nameKebab__",
 		// tatara:slot guard-create
 		request: { body: jsonBody(create__namePascal__Schema, "The new __nameKebab__") },
 		responses: {
@@ -88,7 +88,7 @@ router.openapi(
 		method: "patch",
 		path: "/{id}",
 		tags,
-		summary: "Update a __nameKebab__",
+		summary: "Update __nameArticle__ __nameKebab__",
 		// tatara:slot guard-update
 		request: {
 			params: __nameCamel__ParamsSchema,
@@ -109,7 +109,7 @@ router.openapi(
 		method: "delete",
 		path: "/{id}",
 		tags,
-		summary: "Delete a __nameKebab__",
+		summary: "Delete __nameArticle__ __nameKebab__",
 		// tatara:slot guard-delete
 		request: { params: __nameCamel__ParamsSchema },
 		responses: {

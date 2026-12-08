@@ -261,6 +261,19 @@ async function smoke(s: Scenario, dir: string, logDir: string): Promise<string[]
 		}
 
 		let crudToken = user;
+		if (!s.addons.includes("authz") && user && s.authMethods?.includes("orgs")) {
+			// resources are org-scoped: act in an org of the user's own
+			const org = await json(
+				await fetch(`${base}/api/auth/organization/create`, {
+					method: "POST",
+					headers: auth(user),
+					body: JSON.stringify({ name: "E2E School", slug: `e2e-${Date.now()}` }),
+				}),
+			);
+			const orgId = (org as { id?: string }).id;
+			expect(orgId, `organization/create failed: ${JSON.stringify(org)}`);
+			orgHeader = { "x-org-id": orgId as string };
+		}
 		if (s.addons.includes("authz") && user) {
 			const admin =
 				s.authMethods?.includes("orgs") || s.authMethods?.includes("keycloak")
