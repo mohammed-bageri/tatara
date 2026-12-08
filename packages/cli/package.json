@@ -9,7 +9,8 @@
 	},
 	"files": [
 		"dist",
-		"templates"
+		"templates",
+		"schema.json"
 	],
 	"engines": {
 		"node": ">=24"

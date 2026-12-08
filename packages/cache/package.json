@@ -32,6 +32,7 @@
 		"typecheck": "tsc --noEmit"
 	},
 	"peerDependencies": {
+		"@tatara/core": "^0.2.3",
 		"ioredis": "^6.0.0",
 		"pg": "^8.23.1"
 	},
@@ -44,6 +45,7 @@
 		}
 	},
 	"devDependencies": {
+		"@tatara/core": "workspace:^",
 		"@types/pg": "8.23.1",
 		"ioredis": "^6.0.0",
 		"pg": "^8.23.1"

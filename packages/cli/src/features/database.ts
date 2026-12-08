@@ -181,5 +181,15 @@ export const prisma: Feature = {
 			order: 10,
 			content: "COPY --from=build /app/prisma ./prisma\nCOPY --from=build /app/prisma.config.ts ./",
 		},
+		...(["postgres", "mysql"] as const).map((db) => ({
+			file: "Dockerfile",
+			slot: "docker-deps",
+			order: 10,
+			when: [db],
+			content: [
+				"# the client ships a query compiler for every database (~70 MB); keep this one's",
+				`RUN find node_modules -type f -path "*/@prisma/client/runtime/query_compiler_*" ! -name "*.${db === "postgres" ? "postgresql" : "mysql"}.*" -delete`,
+			].join("\n"),
+		})),
 	],
 };

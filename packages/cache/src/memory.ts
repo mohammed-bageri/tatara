@@ -28,6 +28,9 @@ export function memoryStore(): CacheStore {
 		async get(key) {
 			return live(key)?.value ?? null;
 		},
+		async getMany(keys) {
+			return keys.map((key) => live(key)?.value ?? null);
+		},
 		async set(key, value, ttlMs) {
 			put(key, value, ttlMs);
 		},
@@ -72,6 +75,10 @@ export function memoryStore(): CacheStore {
 			if (entry && entry.expiresAt === null && ttlMs !== undefined)
 				entry.expiresAt = Date.now() + ttlMs;
 			return next;
+		},
+		async ttl(key) {
+			const expiresAt = live(key)?.expiresAt;
+			return typeof expiresAt === "number" ? expiresAt - Date.now() : null;
 		},
 	};
 }

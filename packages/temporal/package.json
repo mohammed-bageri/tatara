@@ -36,7 +36,7 @@
 		"@temporalio/worker": "^1.25.0",
 		"@temporalio/common": "^1.25.0",
 		"zod": "^4.6.7",
-		"@tatara/core": "^0.2.2"
+		"@tatara/core": "^0.2.3"
 	},
 	"devDependencies": {
 		"@temporalio/client": "^1.25.0",

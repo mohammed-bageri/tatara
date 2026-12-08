@@ -1,4 +1,13 @@
 import { randomUUID } from "node:crypto";
+import { context, metrics, propagation, trace } from "@opentelemetry/api";
+import {
+	AggregationTemporality,
+	InMemoryMetricExporter,
+	PeriodicExportingMetricReader,
+} from "@opentelemetry/sdk-metrics";
+import { NodeSDK } from "@opentelemetry/sdk-node";
+import { InMemorySpanExporter, SimpleSpanProcessor } from "@opentelemetry/sdk-trace";
+import { Queue, Worker } from "bullmq";
 import { Redis } from "ioredis";
 import { Kafka, logLevel } from "kafkajs";
 import pg from "pg";
@@ -15,12 +24,14 @@ import {
 	type JobDriver,
 	jobHandler,
 	processJob,
+	redisLock,
 	runSchedule,
 	type ScheduleLock,
 	startWorker,
 	type TopicsOf,
 	triggerSchedule,
 	UnknownTopicError,
+	withLock,
 } from "./index.ts";
 import { kafkaDriver } from "./kafka.ts";
 import { postgresDriver } from "./postgres.ts";
@@ -41,6 +52,8 @@ function consumers() {
 	const seen: { topic: string; data: unknown; orgId: string | null; attempt: number }[] = [];
 	const deadLetters: { data: unknown; error: string }[] = [];
 	const requestIds: (string | null)[] = [];
+	/** the trace each successful run of notes.flaky ran in */
+	const traceIds: (string | undefined)[] = [];
 	const flaky = { failuresLeft: 0 };
 	const list = [
 		defineConsumer({
@@ -60,6 +73,7 @@ function consumers() {
 			backoffMs: 10,
 			async handle(data, ctx) {
 				if (flaky.failuresLeft-- > 0) throw new Error(`boom ${ctx.attempt}`);
+				traceIds.push(trace.getActiveSpan()?.spanContext().traceId);
 				seen.push({ topic: "notes.flaky", data, orgId: ctx.orgId, attempt: ctx.attempt });
 				requestIds.push(ctx.requestId);
 			},
@@ -68,7 +82,44 @@ function consumers() {
 			},
 		}),
 	] as const;
-	return { list, seen, deadLetters, flaky, requestIds };
+	return { list, seen, deadLetters, flaky, requestIds, traceIds };
+}
+
+/** An OpenTelemetry SDK for one test, keeping its spans and metrics in memory. */
+function tracing() {
+	const exporter = new InMemorySpanExporter();
+	const metricExporter = new InMemoryMetricExporter(AggregationTemporality.CUMULATIVE);
+	const reader = new PeriodicExportingMetricReader({
+		exporter: metricExporter,
+		exportIntervalMillis: 60_000,
+	});
+	const sdk = new NodeSDK({
+		spanProcessors: [new SimpleSpanProcessor({ exporter })],
+		metricReaders: [reader],
+		logRecordProcessors: [],
+		instrumentations: [],
+	});
+	sdk.start();
+	onTestFinished(async () => {
+		await sdk.shutdown();
+		for (const api of [trace, context, propagation, metrics]) api.disable();
+	});
+	/** each data point of `name` as [attributes, count or value] */
+	const points = async (name: string) => {
+		await reader.forceFlush();
+		return metricExporter
+			.getMetrics()
+			.at(-1)
+			?.scopeMetrics.flatMap((scope) => scope.metrics)
+			.filter((metric) => metric.descriptor.name === name)
+			.flatMap((metric) =>
+				metric.dataPoints.map((point) => [
+					point.attributes,
+					typeof point.value === "number" ? point.value : (point.value as { count: number }).count,
+				]),
+			);
+	};
+	return Object.assign(exporter, { points });
 }
 
 const closers: (() => Promise<unknown>)[] = [];
@@ -152,6 +203,34 @@ for (const [name, make] of drivers) {
 			await jobs.enqueue("notes.flaky", { n: 1 }, { requestId: "req-1" });
 			await until(() => requestIds.length === 2);
 			expect(requestIds.sort()).toEqual([null, "req-1"].sort());
+		});
+
+		it("joins the trace it was enqueued in, through retries too", async () => {
+			const exporter = tracing();
+			const { jobs, traceIds, flaky } = await started();
+			flaky.failuresLeft = 1;
+			const request = await trace.getTracer("test").startActiveSpan("request", async (span) => {
+				await jobs.enqueue("notes.flaky", { n: 1 }, { orgId: "org-1" });
+				span.end();
+				return span.spanContext();
+			});
+			const runs = () => exporter.getFinishedSpans().filter((s) => s.name === "job notes.flaky");
+			await until(() => runs().length === 2);
+			expect(traceIds).toEqual([request.traceId]);
+			expect(runs().map((s) => s.attributes["tatara.job.outcome"])).toEqual(["retry", "done"]);
+			for (const run of runs()) {
+				expect(run.spanContext().traceId).toBe(request.traceId);
+				expect(run.parentSpanContext?.spanId).toBe(request.spanId);
+			}
+			expect(await exporter.points("tatara.job.enqueued")).toEqual([
+				[{ "tatara.job.topic": "notes.flaky" }, 1],
+			]);
+			expect(await exporter.points("tatara.job.duration")).toEqual(
+				expect.arrayContaining([
+					[{ "tatara.job.topic": "notes.flaky", "tatara.job.outcome": "retry" }, 1],
+					[{ "tatara.job.topic": "notes.flaky", "tatara.job.outcome": "done" }, 1],
+				]),
+			);
 		});
 
 		it("retries a failing job, then runs it", async () => {
@@ -242,6 +321,88 @@ describe.skipIf(!DATABASE_URL)("the postgres driver as an outbox", { timeout: 30
 	});
 });
 
+describe.skipIf(!DATABASE_URL)("the postgres driver's notifications", { timeout: 30_000 }, () => {
+	async function listening(options: { pollMs?: number; idlePollMs?: number } = {}) {
+		const c = consumers();
+		const driver = postgresDriver({ db: pgPool(), pollMs: 60_000, idlePollMs: 60_000, ...options });
+		const stop = await startWorker({ driver, consumers: c.list, concurrency: 2, logger });
+		onTestFinished(stop);
+		// the first poll has run and the listener is up
+		await wait(300);
+		return { c, driver, jobs: createJobs({ driver, consumers: c.list }) };
+	}
+
+	it("wakes an idle worker when a job is sent, not at the next poll", async () => {
+		const { c, jobs } = await listening();
+		const sent = Date.now();
+		await jobs.enqueue("notes.created", { noteId: "woken" });
+		await until(() => c.seen.length === 1, 5000);
+		expect(Date.now() - sent).toBeLessThan(2000);
+	});
+
+	it("wakes it when the sending transaction commits", async () => {
+		const { c, jobs } = await listening();
+		const client = await pgPool().connect();
+		try {
+			await client.query("begin");
+			await jobs.enqueue("notes.created", { noteId: "in-tx" }, { executor: client });
+			await wait(300);
+			expect(c.seen).toEqual([]);
+			await client.query("commit");
+		} finally {
+			client.release();
+		}
+		await until(() => c.seen.length === 1, 5000);
+	});
+
+	it("sleeps only until the next delayed job is due", async () => {
+		const { c, jobs } = await listening();
+		const sent = Date.now();
+		await jobs.enqueue("notes.created", { noteId: "later" }, { delayMs: 500 });
+		await until(() => c.seen.length === 1, 5000);
+		expect(Date.now() - sent).toBeGreaterThanOrEqual(490);
+		expect(Date.now() - sent).toBeLessThan(3000);
+	});
+
+	it("polls without a pool to listen on", async () => {
+		const c = consumers();
+		const query = pgPool().query.bind(pgPool());
+		const driver = postgresDriver({ db: { query }, pollMs: 50, idlePollMs: 60_000 });
+		const stop = await startWorker({ driver, consumers: c.list, concurrency: 2, logger });
+		onTestFinished(stop);
+		await createJobs({ driver, consumers: c.list }).enqueue("notes.created", { noteId: "polled" });
+		await until(() => c.seen.length === 1, 5000);
+	});
+});
+
+describe.skipIf(!DATABASE_URL)(
+	"the postgres driver's dead-job retention",
+	{ timeout: 30_000 },
+	() => {
+		it("purges dead jobs past the retention and keeps the rest", async () => {
+			const driver = postgresDriver({ db: pgPool(), deadRetentionMs: 24 * 60 * 60 * 1000 });
+			await driver.purge();
+			const ids = { old: randomUUID(), recent: randomUUID(), live: randomUUID() };
+			const insert = (id: string, deadAt: string | null) =>
+				pgPool().query(
+					`insert into tatara.jobs (id, topic, data, attempt, max_attempts, enqueued_at, run_at, dead_at)
+				 values ($1, 'gone.topic', '{}', 3, 3, now(), now() + interval '1 day', ${deadAt ?? "null"})`,
+					[id],
+				);
+			await insert(ids.old, "now() - interval '2 days'");
+			await insert(ids.recent, "now() - interval '1 hour'");
+			await insert(ids.live, null);
+			expect(await driver.purge()).toBe(1);
+			const { rows } = await pgPool().query("select id from tatara.jobs where id = any($1)", [
+				Object.values(ids),
+			]);
+			expect(rows.map((r) => r.id).sort()).toEqual([ids.recent, ids.live].sort());
+			await pgPool().query("delete from tatara.jobs where id = any($1)", [Object.values(ids)]);
+			expect(await postgresDriver({ db: pgPool(), deadRetentionMs: null }).purge()).toBe(0);
+		});
+	},
+);
+
 describe.skipIf(!DATABASE_URL)("the postgres driver under a slow job", { timeout: 30_000 }, () => {
 	it("keeps a job that outlives its visibility timeout to one run", async () => {
 		const runs: number[] = [];
@@ -290,6 +451,72 @@ describe.skipIf(!KAFKA_BROKERS)("the kafka driver with executor", () => {
 	});
 });
 
+describe.skipIf(!REDIS_URL)("the bullmq driver with a job that keeps stalling", () => {
+	it("dead-letters it instead of leaving it in BullMQ's failed set", {
+		timeout: 20_000,
+	}, async () => {
+		const c = consumers();
+		const redis = new Redis(REDIS_URL as string, { maxRetriesPerRequest: null });
+		closers.push(() => redis.quit());
+		const name = `t-${randomUUID()}`;
+		const driver = bullmqDriver({
+			name,
+			prefix: "tatara-test",
+			redis: () => redis,
+			worker: { lockDuration: 300, stalledInterval: 200, maxStalledCount: 0 },
+		});
+		await createJobs({ driver, consumers: c.list }).enqueue("notes.flaky", { n: 7 });
+		// a worker that takes the job and dies with it: its lock lapses and is never renewed
+		const doomed = new Worker(name, null, {
+			connection: redis.duplicate(),
+			prefix: "tatara-test",
+			lockDuration: 300,
+		});
+		closers.push(() => doomed.close(true));
+		expect(await doomed.getNextJob("dead-worker-token")).toBeTruthy();
+		const stop = await startWorker({ driver, consumers: c.list, concurrency: 1, logger });
+		onTestFinished(stop);
+		await until(() => c.deadLetters.length === 1);
+		expect(c.deadLetters[0]?.data).toEqual({ n: 7 });
+		expect(c.seen).toEqual([]);
+		const deadQueue = new Queue(`${name}-dead`, { connection: redis, prefix: "tatara-test" });
+		closers.push(() => deadQueue.close());
+		expect(await deadQueue.getJobCounts("waiting")).toEqual({ waiting: 1 });
+	});
+});
+
+describe("the inline driver with a consumer loader that fails", () => {
+	it("drains, dead-letters the job and loads again on the next send", async () => {
+		const c = consumers();
+		let calls = 0;
+		const driver = inlineDriver({
+			consumers: async () => {
+				if (calls++ === 0) throw new Error("import failed");
+				return c.list;
+			},
+			logger,
+		});
+		const job = (id: string) => ({
+			job: {
+				id,
+				topic: "notes.created",
+				data: { noteId: id },
+				orgId: null,
+				attempt: 1,
+				maxAttempts: 3,
+				enqueuedAt: new Date().toISOString(),
+			},
+			delayMs: 0,
+		});
+		await driver.send([job("first")]);
+		await driver.drain();
+		expect(driver.dead.map((j) => j.id)).toEqual(["first"]);
+		await driver.send([job("second")]);
+		await driver.drain();
+		expect(c.seen.map((s) => s.data)).toEqual([{ noteId: "second" }]);
+	});
+});
+
 describe.skipIf(!REDIS_URL)("the bullmq driver with executor", () => {
 	it("rejects enqueue with executor parameter", async () => {
 		const c = consumers();
@@ -329,7 +556,88 @@ describe("jobHandler", () => {
 	});
 });
 
+describe("jobHandler retries", () => {
+	it("doubles the consumer's backoff per attempt, less up to 20% jitter", async () => {
+		const c = consumers();
+		const handle = jobHandler(c.list, logger);
+		const delays: number[] = [];
+		for (const attempt of [1, 2]) {
+			c.flaky.failuresLeft = 1;
+			const outcome = await handle({
+				id: `flaky-${attempt}`,
+				topic: "notes.flaky",
+				data: { n: 1 },
+				orgId: null,
+				attempt,
+				maxAttempts: 3,
+				enqueuedAt: new Date().toISOString(),
+			});
+			expect(outcome.status).toBe("retry");
+			if (outcome.status === "retry") delays.push(outcome.delayMs);
+		}
+		expect(delays[0]).toBeGreaterThanOrEqual(8);
+		expect(delays[0]).toBeLessThanOrEqual(10);
+		expect(delays[1]).toBeGreaterThanOrEqual(16);
+		expect(delays[1]).toBeLessThanOrEqual(20);
+	});
+});
+
+describe.skipIf(!REDIS_URL)("withLock on Redis", () => {
+	it("lets one holder in, renews past the TTL when asked, and releases after", async () => {
+		const redis = new Redis(REDIS_URL as string);
+		closers.push(() => redis.quit());
+		const key = `t-${randomUUID()}`;
+		let ran = 0;
+		const slow = withLock(
+			redis,
+			key,
+			100,
+			async () => {
+				ran++;
+				await wait(300);
+			},
+			{ renew: true },
+		);
+		await wait(200);
+		expect(await withLock(redis, key, 60_000, async () => void ran++)).toBe(false);
+		expect(await redis.exists(`lock:${key}`)).toBe(1);
+		expect(await slow).toBe(true);
+		expect(await redis.exists(`lock:${key}`)).toBe(0);
+		expect(await redisLock(redis).lock(key, 60_000, async () => "again")).toEqual({
+			acquired: true,
+			value: "again",
+		});
+		expect(ran).toBe(1);
+	});
+});
+
 describe("createJobs", () => {
+	it("enqueues many jobs in one send, validated first", async () => {
+		const c = consumers();
+		const sends: number[] = [];
+		const driver: JobDriver = {
+			name: "recording",
+			async send(jobs) {
+				sends.push(jobs.length);
+			},
+			async consume() {
+				return async () => {};
+			},
+		};
+		const jobs = createJobs({ driver, consumers: c.list });
+		const ids = await jobs.enqueueMany("notes.created", [{ noteId: "a" }, { noteId: "b" }], {
+			orgId: "o1",
+		});
+		expect(ids).toHaveLength(2);
+		expect(new Set(ids).size).toBe(2);
+		expect(sends).toEqual([2]);
+		await expect(
+			jobs.enqueueMany("notes.created", [{ noteId: "ok" }, { noteId: 1 } as never]),
+		).rejects.toThrow();
+		expect(sends).toEqual([2]);
+		expect(await jobs.enqueueMany("notes.created", [])).toEqual([]);
+	});
+
 	it("rejects a payload or topic its consumers would, before storing anything", async () => {
 		const c = consumers();
 		const driver = inlineDriver({ consumers: c.list, logger });

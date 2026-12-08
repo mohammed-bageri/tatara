@@ -82,22 +82,34 @@ export async function runSchedule(
 export function startCron(
 	options: ScheduleRunOptions & { schedules: ScheduleDefinition[] },
 ): Cron[] {
+	const inFlight = new Set<Promise<unknown>>();
 	const jobs = options.schedules.map(
 		(schedule) =>
 			new Cron(
 				schedule.cron,
 				{ timezone: "UTC", protect: true, name: schedule.name },
 				async (self: Cron) => {
-					await runSchedule(schedule, self.currentRun() ?? new Date(), options).catch(
+					const run = runSchedule(schedule, self.currentRun() ?? new Date(), options).catch(
 						(err: unknown) =>
 							options.logger.error({ err, schedule: schedule.name }, "schedule failed"),
 					);
+					inFlight.add(run);
+					try {
+						await run;
+					} finally {
+						inFlight.delete(run);
+					}
 				},
 			),
 	);
-	onShutdown("cron", () => {
-		for (const job of jobs) job.stop();
-	});
+	onShutdown(
+		"cron",
+		async () => {
+			for (const job of jobs) job.stop();
+			await Promise.all([...inFlight]);
+		},
+		{ phase: "drain" },
+	);
 	options.logger.info(
 		{ schedules: options.schedules.map((s) => `${s.name} (${s.cron})`) },
 		"cron started",

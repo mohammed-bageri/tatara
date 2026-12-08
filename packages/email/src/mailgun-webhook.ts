@@ -57,6 +57,23 @@ export interface ReplayGuard {
 	del(...keys: string[]): Promise<void>;
 }
 
+/** A ReplayGuard in this process's memory, for apps without a shared cache: each replica has its own. */
+export function memoryReplayGuard(now: () => number = Date.now): ReplayGuard {
+	const seen = new Map<string, number>();
+	return {
+		async add(key, _value, { ttlMs }) {
+			const t = now();
+			for (const [k, until] of seen) if (until <= t) seen.delete(k);
+			if (seen.has(key)) return false;
+			seen.set(key, t + ttlMs);
+			return true;
+		},
+		async del(...keys) {
+			for (const key of keys) seen.delete(key);
+		},
+	};
+}
+
 export type MailgunWebhookResult =
 	| { status: 200; outcome: "suppressed" | "ignored" }
 	/** unsigned, stale or replayed; Mailgun does not retry a 406 */

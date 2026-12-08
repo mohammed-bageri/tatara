@@ -8,6 +8,7 @@ import { applyNames, type Names, names } from "../engine/names.ts";
 import { fillSlots, type SlotFill } from "../engine/slots.ts";
 import { TEMPLATES_DIR } from "../paths.ts";
 import { pmCommands } from "../pm.ts";
+import { binEntry } from "../project/bin.ts";
 import type { Project } from "../project/config.ts";
 import { ejectedPackages, pointAtEjected } from "../project/ejected.ts";
 
@@ -24,6 +25,7 @@ export const GENERATORS = [
 	"activity",
 	"workflow-schedule",
 	"permission",
+	"delete-guard",
 ] as const;
 
 export type GeneratorKind = (typeof GENERATORS)[number];
@@ -54,6 +56,7 @@ const REQUIRES: Partial<Record<GeneratorKind, { feature: string; hint: string }>
 	activity: { feature: "temporal", hint: "it needs the temporal add-on" },
 	"workflow-schedule": { feature: "temporal", hint: "it needs the temporal add-on" },
 	permission: { feature: "authz", hint: "it needs the authz add-on" },
+	"delete-guard": { feature: "delete-guards", hint: "it needs the delete-guards add-on" },
 };
 
 const ACTIONS = {
@@ -98,6 +101,23 @@ function guardSlots(project: Project, n: Names): SlotFill[] {
 		add("auth-errors", "...errorResponses(401),");
 	}
 	return fills;
+}
+
+/** A resource's delete asks every module's delete guards first (the delete-guards add-on). */
+function deleteGuardSlots(project: Project, n: Names): SlotFill[] {
+	if (!project.has("delete-guards")) return [];
+	return [
+		{
+			slot: "service-imports",
+			content: 'import { assertDeletable } from "#core/delete-guards/index";',
+			order: 0,
+		},
+		{
+			slot: "before-delete",
+			content: `await assertDeletable("${n.kebab}", id, { executor });`,
+			order: 1,
+		},
+	];
 }
 
 function testSlots(project: Project, n: Names): SlotFill[] {
@@ -226,7 +246,11 @@ export async function generate(
 		// a file in a more specific folder (more features) replaces the same file from a less specific one
 		.sort((a, b) => a.split("+").length - b.split("+").length || a.localeCompare(b));
 
-	const fills = [...guardSlots(project, n), ...testSlots(project, n)];
+	const fills = [
+		...guardSlots(project, n),
+		...deleteGuardSlots(project, n),
+		...testSlots(project, n),
+	];
 	const pm = pmCommands(project.config.packageManager);
 	const rendered = new Map<string, string>();
 	for (const dir of dirs) {
@@ -272,10 +296,10 @@ export async function generate(
 export async function postProcess(project: Project, files: string[]): Promise<void> {
 	const { sync } = await import("../commands/sync.ts");
 	await sync(project);
-	const biome = join(project.root, "node_modules/.bin/biome");
+	const biome = binEntry(project.root, "@biomejs/biome", "biome");
 	const ts = files.filter((f) => f.endsWith(".ts"));
-	if (existsSync(biome) && ts.length > 0) {
-		await x(biome, ["check", "--write", ...ts], {
+	if (biome && ts.length > 0) {
+		await x(process.execPath, [biome, "check", "--write", ...ts], {
 			nodeOptions: { cwd: project.root },
 			throwOnError: false,
 		});

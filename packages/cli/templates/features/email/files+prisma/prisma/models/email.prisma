@@ -1,0 +1,62 @@
+// The send queue: one row per email, unique per idempotency key.
+model EmailJob {
+  id              String    @id @db.VarChar(36)
+  orgId           String    @map("org_id") @db.VarChar(255)
+  templateKey     String    @map("template_key") @db.VarChar(255)
+  recipient       String    @db.VarChar(320)
+  variables       Json
+  idempotencyKey  String    @unique @map("idempotency_key") @db.VarChar(255)
+  subjectOverride String?   @map("subject_override") @db.Text
+  status          String    @db.VarChar(16)
+  attempts        Int       @default(0)
+  maxAttempts     Int       @default(5) @map("max_attempts")
+  scheduledFor    DateTime  @map("scheduled_for")
+  nextAttemptAt   DateTime  @map("next_attempt_at")
+  lastError       String?   @map("last_error") @db.Text
+  entityType      String?   @map("entity_type") @db.VarChar(64)
+  entityId        String?   @map("entity_id") @db.VarChar(255)
+  language        String    @db.VarChar(35)
+  replyTo         String?   @map("reply_to") @db.VarChar(320)
+  unsubscribeLink Boolean   @default(false) @map("unsubscribe_link")
+  createdAt       DateTime  @map("created_at")
+  updatedAt       DateTime  @map("updated_at")
+  processedAt     DateTime? @map("processed_at")
+  // a worker's lease while "processing"
+  claimedUntil    DateTime? @map("claimed_until")
+
+  @@index([status, nextAttemptAt], map: "email_jobs_due")
+  @@index([entityType, entityId], map: "email_jobs_entity")
+  @@map("email_jobs")
+}
+
+// Every send and final failure, with the provider's message id its webhooks refer to.
+model EmailSendLog {
+  id                String   @id @db.VarChar(36)
+  orgId             String   @map("org_id") @db.VarChar(255)
+  jobId             String?  @map("job_id") @db.VarChar(36)
+  templateKey       String   @map("template_key") @db.VarChar(255)
+  recipient         String   @db.VarChar(320)
+  subject           String   @db.Text
+  status            String   @db.VarChar(16)
+  providerMessageId String?  @map("provider_message_id") @db.VarChar(255)
+  variablesHash     String   @map("variables_hash") @db.VarChar(64)
+  errorMessage      String?  @map("error_message") @db.Text
+  sentAt            DateTime @map("sent_at")
+
+  @@index([providerMessageId], map: "email_send_log_message")
+  @@index([jobId], map: "email_send_log_job")
+  @@map("email_send_log")
+}
+
+// Addresses that get no email, per org, by sha256 of the address (it can outlive an erased person).
+model EmailSuppression {
+  orgId       String   @map("org_id") @db.VarChar(255)
+  hash        String   @db.VarChar(64)
+  reason      String   @db.VarChar(16)
+  sourceJobId String?  @map("source_job_id") @db.VarChar(36)
+  createdAt   DateTime @map("created_at")
+  updatedAt   DateTime @map("updated_at")
+
+  @@id([orgId, hash])
+  @@map("email_suppressions")
+}

@@ -1,9 +1,11 @@
+import { createHash } from "node:crypto";
 import type { Principal } from "@tatara/auth";
 import type { CoreLogger } from "@tatara/core";
 import type { BetterAuthPlugin } from "better-auth";
 import { createAuthEndpoint } from "better-auth/api";
 import { z } from "zod";
 import {
+	isServiceAccount,
 	type KeycloakClaims,
 	type KeycloakVerifier,
 	organizationOf,
@@ -22,6 +24,66 @@ type Adapter = Parameters<NonNullable<BetterAuthPlugin["init"]>>[0]["adapter"];
 
 const ACCOUNT_PROVIDER = "keycloak";
 
+/** A duplicate-key error from Postgres, MySQL, SQLite or Prisma, possibly wrapped by the ORM. */
+function isUniqueViolation(error: unknown): boolean {
+	for (let e = error, depth = 0; e && typeof e === "object" && depth < 5; depth++) {
+		const { code, errno } = e as { code?: unknown; errno?: unknown };
+		if (
+			code === "23505" ||
+			code === "P2002" ||
+			code === "ER_DUP_ENTRY" ||
+			errno === 1062 ||
+			code === "SQLITE_CONSTRAINT_UNIQUE" ||
+			code === "SQLITE_CONSTRAINT_PRIMARYKEY"
+		)
+			return true;
+		e = (e as { cause?: unknown }).cause;
+	}
+	return false;
+}
+
+/** Creates a row unless a concurrent request already did; any other error is thrown. */
+async function createOnce(adapter: Adapter, input: Parameters<Adapter["create"]>[0]) {
+	try {
+		await adapter.create(input);
+	} catch (error) {
+		if (!isUniqueViolation(error)) throw error;
+	}
+}
+
+/**
+ * The keycloak account's id, derived from the subject so concurrent first requests collide on
+ * the primary key instead of inserting two accounts (the table has no unique constraint).
+ */
+function accountIdOf(sub: string): string {
+	const hex = createHash("sha256").update(`keycloak:${sub}`).digest("hex");
+	return `${hex.slice(0, 8)}-${hex.slice(8, 12)}-8${hex.slice(13, 16)}-a${hex.slice(17, 20)}-${hex.slice(20, 32)}`;
+}
+
+async function ensureAccount(adapter: Adapter, userId: string): Promise<void> {
+	const account = await adapter.findOne({
+		model: "account",
+		where: [
+			{ field: "userId", value: userId },
+			{ field: "providerId", value: ACCOUNT_PROVIDER },
+		],
+	});
+	if (account) return;
+	const now = new Date();
+	await createOnce(adapter, {
+		model: "account",
+		data: {
+			id: accountIdOf(userId),
+			userId,
+			accountId: userId,
+			providerId: ACCOUNT_PROVIDER,
+			createdAt: now,
+			updatedAt: now,
+		},
+		forceAllowId: true,
+	});
+}
+
 async function ensureUser(
 	adapter: Adapter,
 	claims: KeycloakClaims,
@@ -33,14 +95,16 @@ async function ensureUser(
 		? (claims.email as string).toLowerCase()
 		: `${claims.sub}@users.keycloak.invalid`;
 	const name = claims.name ?? claims.preferred_username ?? claims.sub;
+	const findById = () =>
+		adapter.findOne<{ id: string }>({
+			model: "user",
+			where: [{ field: "id", value: claims.sub }],
+		});
 	const owner = await adapter.findOne<{ id: string }>({
 		model: "user",
 		where: [{ field: "email", value: email }],
 	});
-	const existing = await adapter.findOne<{ id: string }>({
-		model: "user",
-		where: [{ field: "id", value: claims.sub }],
-	});
+	const existing = await findById();
 	if (existing) {
 		const emailFree = !owner || owner.id === claims.sub;
 		if (!emailFree) logger.warn({ sub: claims.sub }, "keycloak email belongs to another account");
@@ -53,6 +117,7 @@ async function ensureUser(
 				updatedAt: new Date(),
 			},
 		});
+		await ensureAccount(adapter, claims.sub);
 		return true;
 	}
 	if (owner) {
@@ -61,21 +126,28 @@ async function ensureUser(
 		return false;
 	}
 	const now = new Date();
-	await adapter.create({
-		model: "user",
-		data: { id: claims.sub, email, emailVerified: verified, name, createdAt: now, updatedAt: now },
-		forceAllowId: true,
-	});
-	await adapter.create({
-		model: "account",
-		data: {
-			userId: claims.sub,
-			accountId: claims.sub,
-			providerId: ACCOUNT_PROVIDER,
-			createdAt: now,
-			updatedAt: now,
-		},
-	});
+	try {
+		await adapter.create({
+			model: "user",
+			data: {
+				id: claims.sub,
+				email,
+				emailVerified: verified,
+				name,
+				createdAt: now,
+				updatedAt: now,
+			},
+			forceAllowId: true,
+		});
+	} catch (error) {
+		if (!isUniqueViolation(error)) throw error;
+		// a concurrent request created this user, or another account took the email
+		if (!(await findById())) {
+			logger.warn({ sub: claims.sub }, "keycloak token email belongs to another account");
+			return false;
+		}
+	}
+	await ensureAccount(adapter, claims.sub);
 	return true;
 }
 
@@ -85,7 +157,7 @@ async function ensureMembership(adapter: Adapter, orgId: string, userId: string)
 		where: [{ field: "id", value: orgId }],
 	});
 	if (!org) {
-		await adapter.create({
+		await createOnce(adapter, {
 			model: "organization",
 			data: { id: orgId, name: orgId, slug: orgId, createdAt: new Date() },
 			forceAllowId: true,
@@ -99,7 +171,7 @@ async function ensureMembership(adapter: Adapter, orgId: string, userId: string)
 		],
 	});
 	if (!member) {
-		await adapter.create({
+		await createOnce(adapter, {
 			model: "member",
 			data: { organizationId: orgId, userId, role: "member", createdAt: new Date() },
 		});
@@ -128,7 +200,7 @@ export function keycloakTokens(options: KeycloakTokensOptions) {
 						logger.debug({ err: error }, "rejected keycloak token");
 						return null;
 					}
-					const isService = claims.preferred_username?.startsWith("service-account-") ?? false;
+					const isService = isServiceAccount(claims);
 					const orgId = organizationOf(claims);
 					if (!isService) {
 						const key = `${claims.sub}|${orgId ?? ""}|${claims.email ?? ""}`;

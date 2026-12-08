@@ -14,6 +14,11 @@ function impliedAddons(addons: AppOptions["addons"]): AppOptions["addons"] {
 	return [...out];
 }
 
+/** The add-ons in `addons` that need `addon` (and would bring it back if it were removed). */
+export function dependentsOf(addon: string, addons: AppOptions["addons"]): AppOptions["addons"] {
+	return addons.filter((a) => a !== addon && impliedAddons([a]).includes(addon as never));
+}
+
 /** Normalizes and validates options; throws OptionsError with a user-facing message. */
 export function validateOptions(input: AppOptions): AppOptions {
 	const options: AppOptions = {
@@ -46,6 +51,8 @@ export function validateOptions(input: AppOptions): AppOptions {
 	for (const addon of options.addons) {
 		if (
 			(addon === "authz" ||
+				addon === "entitlements" ||
+				addon === "audit" ||
 				addon === "admin" ||
 				addon === "notifications" ||
 				addon === "realtime") &&
@@ -53,8 +60,20 @@ export function validateOptions(input: AppOptions): AppOptions {
 		) {
 			throw new OptionsError(`The ${addon} add-on needs an auth provider.`);
 		}
-		if ((addon === "authz" || addon === "notifications") && !hasDb) {
+		if (
+			(addon === "authz" ||
+				addon === "entitlements" ||
+				addon === "audit" ||
+				addon === "delete-guards" ||
+				addon === "notifications") &&
+			!hasDb
+		) {
 			throw new OptionsError(`The ${addon} add-on needs a database.`);
+		}
+		if (addon === "api-keys" && !options.addons.includes("authz")) {
+			throw new OptionsError(
+				"The api-keys add-on needs the authz add-on (its scopes are permissions).",
+			);
 		}
 		if (addon === "events" && (options.database !== "postgres" || options.orm !== "drizzle")) {
 			throw new OptionsError("The events add-on needs Postgres with Drizzle.");

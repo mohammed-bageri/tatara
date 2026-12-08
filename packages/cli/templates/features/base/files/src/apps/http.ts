@@ -1,7 +1,15 @@
-import { corsOrigin, createApp, handleErrors, mountRoutes, serveOpenApi } from "@tatara/http";
+import {
+	corsOrigin,
+	createApp,
+	handleErrors,
+	mountRoutes,
+	requireOriginSecret,
+	serveOpenApi,
+} from "@tatara/http";
 import { cors } from "hono/cors";
 import { env } from "#core/config/env";
 import type { AppEnv } from "#core/http/context";
+import { redactPath } from "#core/http/redact";
 import type { AppName } from "#core/http/routes";
 import { logger } from "#core/logging/logger";
 import { routes } from "#generated/routes";
@@ -21,7 +29,12 @@ export function createHttpApp(name: AppName, options: { title: string }) {
 			},
 		},
 		defaults: { principal: null, language: "en" },
+		// clientIp(c) (rate limits, the request log) believes only these proxies
+		trustProxy: { trustedHops: env.TRUSTED_PROXY_HOPS, trustedHeader: env.TRUSTED_PROXY_HEADER },
+		redactPath,
 	});
+	// no-op without ORIGIN_SECRET; with it, only requests through the CDN get in
+	app.use(requireOriginSecret({ secret: env.ORIGIN_SECRET }));
 	// browsers on other origins (Hono's own middleware); corsOrigin matches exact origins and
 	// one-label patterns like https://*.example.com
 	app.use(

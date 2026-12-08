@@ -43,6 +43,16 @@ export function drizzleAuthzStore(db: any, tables: DrizzleAuthzTables): AuthzSto
 		after: string | null;
 	};
 
+	const auditRecord = (input: Omit<AuditRow, "id" | "at">) => ({
+		id: newId(),
+		orgId: input.orgId,
+		actorId: input.actorId,
+		targetUserId: input.targetUserId,
+		changeType: input.changeType,
+		before: input.before === undefined ? null : JSON.stringify(input.before),
+		after: input.after === undefined ? null : JSON.stringify(input.after),
+	});
+
 	function toOverlay(row: OverlayRecord): OverlayRow {
 		return { ...row, scope: toScope(row.scope), effect: row.effect as OverlayEffect };
 	}
@@ -78,12 +88,10 @@ export function drizzleAuthzStore(db: any, tables: DrizzleAuthzTables): AuthzSto
 		}));
 	}
 
-	const visibleTo = (orgId: string) =>
-		or(eq(authzRoles.orgId, SYSTEM_ORG_ID), eq(authzRoles.orgId, orgId));
-
-	async function insertGrants(roleId: string, grants: PermissionGrant[]) {
+	// biome-ignore lint/suspicious/noExplicitAny: db or a transaction of the app's Drizzle instance
+	async function insertGrants(executor: any, roleId: string, grants: PermissionGrant[]) {
 		if (grants.length === 0) return;
-		await db.insert(authzRolePermissions).values(
+		await executor.insert(authzRolePermissions).values(
 			grants.map((g) => ({
 				id: newId(),
 				roleId,
@@ -93,6 +101,9 @@ export function drizzleAuthzStore(db: any, tables: DrizzleAuthzTables): AuthzSto
 			})),
 		);
 	}
+
+	const visibleTo = (orgId: string) =>
+		or(eq(authzRoles.orgId, SYSTEM_ORG_ID), eq(authzRoles.orgId, orgId));
 
 	return {
 		async roleGrants(orgId, userId, impliedRoleKeys) {
@@ -169,34 +180,40 @@ export function drizzleAuthzStore(db: any, tables: DrizzleAuthzTables): AuthzSto
 		},
 
 		async createRole(input) {
-			const id = newId();
-			await db.insert(authzRoles).values({
-				id,
-				orgId: input.orgId,
-				key: input.key,
-				name: input.name,
-				description: input.description,
-				...(input.labels ? { labels: JSON.stringify(input.labels) } : {}),
-				isSystem: input.isSystem,
+			// biome-ignore lint/suspicious/noExplicitAny: the app's pg or mysql transaction
+			return db.transaction(async (tx: any) => {
+				const id = newId();
+				await tx.insert(authzRoles).values({
+					id,
+					orgId: input.orgId,
+					key: input.key,
+					name: input.name,
+					description: input.description,
+					...(input.labels ? { labels: JSON.stringify(input.labels) } : {}),
+					isSystem: input.isSystem,
+				});
+				await insertGrants(tx, id, input.grants);
+				return id;
 			});
-			await insertGrants(id, input.grants);
-			return id;
 		},
 
 		async updateRole(roleId, input) {
-			const fields = {
-				...(input.name === undefined ? {} : { name: input.name }),
-				...(input.description === undefined ? {} : { description: input.description }),
-				...(input.labels === undefined ? {} : { labels: JSON.stringify(input.labels) }),
-			};
-			await db
-				.update(authzRoles)
-				.set({ ...fields, updatedAt: new Date() })
-				.where(eq(authzRoles.id, roleId));
-			if (input.grants) {
-				await db.delete(authzRolePermissions).where(eq(authzRolePermissions.roleId, roleId));
-				await insertGrants(roleId, input.grants);
-			}
+			// biome-ignore lint/suspicious/noExplicitAny: the app's pg or mysql transaction
+			await db.transaction(async (tx: any) => {
+				const fields = {
+					...(input.name === undefined ? {} : { name: input.name }),
+					...(input.description === undefined ? {} : { description: input.description }),
+					...(input.labels === undefined ? {} : { labels: JSON.stringify(input.labels) }),
+				};
+				await tx
+					.update(authzRoles)
+					.set({ ...fields, updatedAt: new Date() })
+					.where(eq(authzRoles.id, roleId));
+				if (input.grants) {
+					await tx.delete(authzRolePermissions).where(eq(authzRolePermissions.roleId, roleId));
+					await insertGrants(tx, roleId, input.grants);
+				}
+			});
 		},
 
 		async deleteRole(roleId) {
@@ -227,6 +244,26 @@ export function drizzleAuthzStore(db: any, tables: DrizzleAuthzTables): AuthzSto
 					),
 				);
 			return hydrate(roles, orgId);
+		},
+
+		async memberRoleIds(orgId, userIds) {
+			const byUser = new Map<string, string[]>();
+			if (userIds.length === 0) return byUser;
+			const rows: { userId: string; roleId: string }[] = await db
+				.select({ userId: authzMemberRoles.userId, roleId: authzMemberRoles.roleId })
+				.from(authzMemberRoles)
+				.where(and(eq(authzMemberRoles.orgId, orgId), inArray(authzMemberRoles.userId, userIds)));
+			for (const row of rows)
+				byUser.set(row.userId, [...(byUser.get(row.userId) ?? []), row.roleId]);
+			return byUser;
+		},
+
+		async addMemberRoles(orgId, assignments, by) {
+			const rows = assignments.flatMap(({ userId, roleIds }) =>
+				roleIds.map((roleId) => ({ id: newId(), orgId, userId, roleId, assignedBy: by })),
+			);
+			// one statement is atomic on its own
+			if (rows.length > 0) await db.insert(authzMemberRoles).values(rows);
 		},
 
 		async assignRole(orgId, userId, roleId, by) {
@@ -380,15 +417,11 @@ export function drizzleAuthzStore(db: any, tables: DrizzleAuthzTables): AuthzSto
 		},
 
 		async writeAudit(input) {
-			await db.insert(authzAuditLog).values({
-				id: newId(),
-				orgId: input.orgId,
-				actorId: input.actorId,
-				targetUserId: input.targetUserId,
-				changeType: input.changeType,
-				before: input.before === undefined ? null : JSON.stringify(input.before),
-				after: input.after === undefined ? null : JSON.stringify(input.after),
-			});
+			await db.insert(authzAuditLog).values(auditRecord(input));
+		},
+
+		async writeAudits(inputs) {
+			if (inputs.length > 0) await db.insert(authzAuditLog).values(inputs.map(auditRecord));
 		},
 
 		async listAudit(orgId, limit, before) {

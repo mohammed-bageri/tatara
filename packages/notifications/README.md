@@ -34,3 +34,22 @@ Per channel, in `createNotifier({ delivery: { email: "at-least-once" } })`:
 `twilioSms`, `fcmPush` (FCM HTTP v1 with a service account; `PushContent` takes `title`, `body`,
 `data`, `imageUrl` and a web-push `link`; unregistered tokens come back to forget) and console
 fallbacks. For email, a `@tatara/email` mailer is the `email` sender: `email: mailer`.
+
+## Categories and preferences
+
+`defineNotificationCategory({ name, description, channels, urgency?, required?, digest? })` groups
+notifications users switch on and off per channel; a notification names it with `category` (the
+notifications registry makes it known) and may set `urgency` (or a function of its data).
+`createNotificationPreferences({ notifications, store, defaults? })`, passed to `createNotifier`
+as `preferences`, decides after `allow` for each user and channel: off when the category's channel
+is; in-app and `urgent` at once; non-urgent email into the user's `hourly`/`daily` digest; other
+non-urgent channels held until their quiet hours (in their timezone) end. Held channels wait in
+the store; `release()` from a schedule sends them, and the `notifications.digest` job sends each
+user's digest as one email. Stores: `memoryNotificationPreferenceStore`,
+`drizzleNotificationPreferenceStore` (`/drizzle`), `prismaNotificationPreferenceStore` (`/prisma`).
+
+## Routes
+
+`notificationRoutes({ store, preferences?, translate?, readerLanguage?, use? })` from
+`@tatara/notifications/routes`: the inbox (`GET /`, `/unread-count`, `POST /read`), push devices
+(`POST|DELETE /push-tokens`) and, with `preferences`, `GET|PATCH /preferences`.

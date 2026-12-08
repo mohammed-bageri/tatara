@@ -27,6 +27,16 @@ export interface ChannelDefinition<
 	permission?: string;
 	/** a feature the org's plan must include, checked by `RealtimeOptions.featureAllowed` */
 	feature?: string;
+	/**
+	 * Track who is subscribed: subscribers get `rt:presence` join/leave events and may ask for the
+	 * members (`emit("presence", name, ack)`, or `realtime.presence` on the server).
+	 */
+	presence?: boolean;
+	/**
+	 * Keep the last events published on it (`RealtimeOptions.replay` sets how many and how long), so a
+	 * client resubscribing with `{ channel, since: lastEnvelopeId }` gets what it missed.
+	 */
+	replay?: boolean;
 	/** may this socket listen? (row-level checks: is the user in this survey's org team…) */
 	authorize?(
 		who: SocketIdentity,
@@ -45,8 +55,13 @@ const PARAM = "[A-Za-z0-9_-]{1,128}";
 const SEGMENT = /^[A-Za-z0-9_-]+$/;
 const PARAM_SEGMENT = /^\{([A-Za-z][A-Za-z0-9_]*)\}$/;
 
-/** The params when `channel` matches `pattern`, else null. Params can't hold "." or "|". */
-export function matchChannel(pattern: string, channel: string): Record<string, string> | null {
+const PARAM_VALUE = new RegExp(`^${PARAM}$`);
+// keyed by the app's channel patterns, so it holds no more entries than the app has channels
+const compiled = new Map<string, { regex: RegExp; names: string[] }>();
+
+function compile(pattern: string): { regex: RegExp; names: string[] } {
+	const cached = compiled.get(pattern);
+	if (cached) return cached;
 	const names: string[] = [];
 	const source = pattern
 		.split(/(\{[A-Za-z][A-Za-z0-9_]*\})/)
@@ -57,7 +72,15 @@ export function matchChannel(pattern: string, channel: string): Record<string, s
 			return `(${PARAM})`;
 		})
 		.join("");
-	const match = new RegExp(`^${source}$`).exec(channel);
+	const result = { regex: new RegExp(`^${source}$`), names };
+	compiled.set(pattern, result);
+	return result;
+}
+
+/** The params when `channel` matches `pattern`, else null. Params can't hold "." or "|". */
+export function matchChannel(pattern: string, channel: string): Record<string, string> | null {
+	const { regex, names } = compile(pattern);
+	const match = regex.exec(channel);
 	if (!match) return null;
 	return Object.fromEntries(names.map((name, i) => [name, match[i + 1] as string]));
 }
@@ -66,7 +89,7 @@ export function matchChannel(pattern: string, channel: string): Record<string, s
 export function channelName(pattern: string, params: Record<string, string>): string {
 	return pattern.replace(/\{([A-Za-z][A-Za-z0-9_]*)\}/g, (_, key: string) => {
 		const value = params[key];
-		if (value === undefined || !new RegExp(`^${PARAM}$`).test(value))
+		if (value === undefined || !PARAM_VALUE.test(value))
 			throw new Error(`Channel ${pattern} needs a valid "${key}"`);
 		return value;
 	});
@@ -111,6 +134,9 @@ export function validateChannels(
 			throw new Error(`Channel "${name}" needs at least one event`);
 		if (channel.authorize !== undefined && typeof channel.authorize !== "function")
 			throw new Error(`Channel "${name}": authorize must be a function`);
+		for (const flag of ["presence", "replay"] as const)
+			if (channel[flag] !== undefined && typeof channel[flag] !== "boolean")
+				throw new Error(`Channel "${name}": ${flag} must be a boolean`);
 	}
 }
 
@@ -120,6 +146,23 @@ export const ENVELOPE_VERSION = 1;
 export const WIRE_EVENT = "rt";
 /** Sent just before the server closes a socket, with `{ reason }`. */
 export const WIRE_CLOSED_EVENT = "rt:closed";
+/** A user's first socket joined, or their last left, a presence channel: {@link PresenceEvent}. */
+export const WIRE_PRESENCE_EVENT = "rt:presence";
+/** The server took the socket out of a channel (access changed): {@link UnsubscribedNotice}. */
+export const WIRE_UNSUBSCRIBED_EVENT = "rt:unsubscribed";
+
+export interface PresenceEvent {
+	ch: string;
+	type: "join" | "leave";
+	userId: string;
+	ts: number;
+}
+
+export interface UnsubscribedNotice {
+	channel: string;
+	/** why a recheck denied it; none when the app removed the socket (`leaveChannel`) */
+	code?: DenyCode;
+}
 
 export interface RealtimeEnvelope<T = unknown> {
 	/** unique per publish: clients dedupe on it across a reconnect */
@@ -144,13 +187,27 @@ export type DenyCode =
 	| "ENTITLEMENT_DENIED"
 	| "PERMISSION_DENIED"
 	| "TOO_MANY_SUBSCRIPTIONS"
-	| "FORBIDDEN";
+	| "FORBIDDEN"
+	/** `presence` or `replay` of a channel this socket hasn't joined */
+	| "NOT_SUBSCRIBED";
 
 /** The ack of a `subscribe` or `unsubscribe`. */
 export interface SubscribeAck {
 	ok: boolean;
 	channel: string;
 	code?: DenyCode;
+	/** with `since`: how many missed events were sent before this ack */
+	replayed?: number;
+	/** with `since`: that event is no longer buffered, so some may be missing (refetch) */
+	gap?: boolean;
+}
+
+/** The ack of a `presence` request. */
+export interface PresenceAck {
+	ok: boolean;
+	channel: string;
+	code?: DenyCode;
+	members?: string[];
 }
 
 /** Sent in `rt:closed`; an app may add reasons of its own. */

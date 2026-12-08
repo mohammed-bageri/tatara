@@ -91,7 +91,13 @@ function setup(
 ) {
 	const memory = memoryNotificationStore();
 	const store = overrides.crash ? crashOnce(memory, overrides.crash) : memory;
-	const emails: { to: string; subject: string; idempotencyKey?: string }[] = [];
+	const emails: {
+		to: string;
+		subject: string;
+		idempotencyKey?: string;
+		orgId?: string;
+		language?: string;
+	}[] = [];
 	const inApp: { userId: string; title: string; body?: string; idempotencyKey: string }[] = [];
 	const texts: string[] = [];
 	const pushes: string[][] = [];
@@ -125,7 +131,13 @@ function setup(
 				emails.push({
 					to: message.to,
 					subject: message.subject,
-					...(options ? { idempotencyKey: options.idempotencyKey } : {}),
+					...(options
+						? {
+								idempotencyKey: options.idempotencyKey,
+								orgId: options.orgId,
+								language: options.language,
+							}
+						: {}),
 				});
 			},
 		},
@@ -171,7 +183,10 @@ describe("notify", () => {
 			["u1", "Invoice INV-1 paid"],
 			["u2", "تم دفع INV-1"],
 		]);
-		expect(t.emails.map((e) => e.to).sort()).toEqual(["u1@x", "u2@x"]);
+		expect(t.emails.map((e) => [e.to, e.orgId, e.language]).sort()).toEqual([
+			["u1@x", "o1", "en"],
+			["u2@x", "o1", "ar"],
+		]);
 		expect(t.texts).toHaveLength(2);
 		expect(t.pushes).toEqual([["tok-1"]]);
 	});
@@ -303,11 +318,18 @@ describe("the app's own rules", () => {
 describe("the consumers", () => {
 	it("keep their literal topics, so an app's typed enqueue stays typed", () => {
 		const { notifier } = setup();
-		const topics: readonly ("notifications.fanout" | "notifications.deliver")[] =
-			notifier.consumers.map((c) => c.topic);
+		const topics: readonly (
+			| "notifications.fanout"
+			| "notifications.deliver"
+			| "notifications.digest"
+		)[] = notifier.consumers.map((c) => c.topic);
 		// @ts-expect-error: a literal topic is not any string
 		const wide: "notifications.fanout" = notifier.consumers[1].topic;
-		expect(topics).toEqual(["notifications.fanout", "notifications.deliver"]);
+		expect(topics).toEqual([
+			"notifications.fanout",
+			"notifications.deliver",
+			"notifications.digest",
+		]);
 		expect(wide).toBe("notifications.deliver");
 	});
 });
@@ -331,7 +353,51 @@ describe("the inbox", () => {
 	});
 });
 
+/** A fetch that answers only by rejecting when its signal aborts. */
+const hangingFetch = () =>
+	vi.fn(
+		(_url: string, init?: RequestInit) =>
+			new Promise<Response>((_resolve, reject) => {
+				init?.signal?.addEventListener("abort", () => reject(init.signal?.reason));
+			}),
+	);
+
 describe("senders", () => {
+	it("aborts Twilio and Google requests that outlive their timeout", async () => {
+		const { generateKeyPairSync } = await import("node:crypto");
+		const { privateKey } = generateKeyPairSync("rsa", { modulusLength: 2048 });
+		await expect(
+			twilioSms({
+				accountSid: "AC1",
+				authToken: "t",
+				from: "+1",
+				timeout: 20,
+				fetch: hangingFetch() as never,
+			}).send("+2", "hi"),
+		).rejects.toMatchObject({ name: "TimeoutError" });
+		const push = fcmPush({
+			projectId: "p1",
+			clientEmail: "svc@p1.iam.gserviceaccount.com",
+			privateKey: privateKey.export({ type: "pkcs8", format: "pem" }).toString(),
+			timeout: 20,
+			fetch: hangingFetch() as never,
+		});
+		await expect(push.send(["t1"], { title: "Hi" })).rejects.toMatchObject({
+			name: "TimeoutError",
+		});
+	});
+
+	it("gives every sender request a default timeout signal", async () => {
+		const fetch = vi.fn(
+			async (_url: string, _init: RequestInit) => new Response("{}", { status: 201 }),
+		);
+		await twilioSms({ accountSid: "AC1", authToken: "t", from: "+1", fetch: fetch as never }).send(
+			"+2",
+			"hi",
+		);
+		expect(fetch.mock.calls[0]?.[1].signal).toBeInstanceOf(AbortSignal);
+	});
+
 	it("sends SMS through Twilio's API", async () => {
 		const fetch = vi.fn(async () => new Response("{}", { status: 201 }));
 		await twilioSms({
@@ -513,5 +579,37 @@ describe("delivery modes", () => {
 				logger,
 			}),
 		).toThrow(/needs a store with claimPending\(\) and markSent\(\)/);
+	});
+});
+
+describe("notify's job payload", () => {
+	it("is the parsed data, not the raw input", async () => {
+		const reminder = defineNotification({
+			name: "billing.reminder",
+			description: "A reminder",
+			schema: z.object({ invoice: z.string().trim(), days: z.number().default(7) }),
+			channels: ["in-app"],
+			inApp: ({ invoice }) => ({ title: invoice }),
+		});
+		const enqueue = vi.fn(async (_topic: string, _data: unknown) => "job-1");
+		const notifier = createNotifier({
+			notifications: [reminder],
+			store: memoryNotificationStore(),
+			enqueue,
+			recipients: { role: async () => [], permission: async () => [] },
+			contact: async () => null,
+			logger,
+		});
+		await notifier.notify({
+			orgId: "o1",
+			to: { user: "u1" },
+			notification: "billing.reminder",
+			data: { invoice: "  INV-1 " } as never,
+		});
+		expect(enqueue).toHaveBeenCalledWith(
+			expect.any(String),
+			expect.objectContaining({ data: { invoice: "INV-1", days: 7 } }),
+			expect.anything(),
+		);
 	});
 });

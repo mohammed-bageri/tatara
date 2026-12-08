@@ -395,6 +395,55 @@ describe("realtime", () => {
 		expect(logged.some((l) => String(l.msg).includes("publish failed"))).toBe(true);
 	});
 
+	it("tries the Redis emitter again on the next publish after it failed to open", async () => {
+		const { logged, logger: captured } = capturingLogger();
+		const published: unknown[] = [];
+		let opens = 0;
+		const fake = {
+			publish: async (...args: unknown[]) => {
+				published.push(args);
+				return 1;
+			},
+			ping: async () => "PONG",
+			quit: async () => "OK",
+			disconnect: () => {},
+			status: "ready",
+		};
+		const realtime = createRealtime({
+			driver: "socketio",
+			adapter: {
+				kind: "redis",
+				redis: () => {
+					if (opens++ === 0) throw new Error("redis not up yet");
+					return fake as never;
+				},
+			},
+			tickets: memoryTickets(),
+			allowOrigin: () => true,
+			logger: captured,
+		});
+		await realtime.publishToOrg("o1", "x", {});
+		expect(logged.filter((l) => String(l.msg).includes("publish failed"))).toHaveLength(1);
+		await realtime.publishToOrg("o1", "x", {});
+		expect(opens).toBe(2);
+		expect(published).toHaveLength(1);
+		expect(logged.filter((l) => String(l.msg).includes("publish failed"))).toHaveLength(1);
+		await realtime.close();
+	});
+
+	it("compiles a channel pattern once, not on every subscribe", () => {
+		const built = vi.spyOn(globalThis, "RegExp");
+		try {
+			expect(matchChannel("cache-test.{id}", "cache-test.a")).toEqual({ id: "a" });
+			const first = built.mock.calls.length;
+			expect(matchChannel("cache-test.{id}", "cache-test.b")).toEqual({ id: "b" });
+			expect(matchChannel("cache-test.{id}", "other.b")).toBeNull();
+			expect(built.mock.calls.length).toBe(first);
+		} finally {
+			built.mockRestore();
+		}
+	});
+
 	it("tells a user's sockets why before closing them", async () => {
 		const served = await serve();
 		const socket = await socketOf(served, { userId: "u1", orgId: "o1" });

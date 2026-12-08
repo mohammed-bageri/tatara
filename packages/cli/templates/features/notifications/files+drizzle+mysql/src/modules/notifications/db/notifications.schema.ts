@@ -1,4 +1,15 @@
-import { boolean, index, json, mysqlTable, text, timestamp, varchar } from "drizzle-orm/mysql-core";
+import {
+	boolean,
+	index,
+	int,
+	json,
+	mysqlTable,
+	primaryKey,
+	text,
+	timestamp,
+	uniqueIndex,
+	varchar,
+} from "drizzle-orm/mysql-core";
 
 const ts = () => timestamp({ mode: "date", fsp: 3 });
 
@@ -46,4 +57,45 @@ export const pushTokens = mysqlTable(
 		lastSeenAt: ts().notNull().defaultNow(),
 	},
 	(t) => [index("push_tokens_user").on(t.userId)],
+);
+
+/** One user's notification preferences in one org; no row means the defaults. */
+export const notificationPreferences = mysqlTable(
+	"notification_preferences",
+	{
+		orgId: varchar({ length: 255 }).notNull(),
+		userId: varchar({ length: 255 }).notNull(),
+		// category → channel → on/off; a channel not listed keeps the category's default
+		channels: json().$type<Record<string, Record<string, boolean>>>().notNull(),
+		// "HH:MM" in timezone; both null when there are no quiet hours
+		quietStart: varchar({ length: 5 }),
+		quietEnd: varchar({ length: 5 }),
+		timezone: varchar({ length: 64 }).notNull(),
+		digest: varchar({ length: 16 }).$type<"off" | "hourly" | "daily">().notNull(),
+		digestHour: int().notNull(),
+		updatedAt: ts().notNull().defaultNow(),
+	},
+	(t) => [primaryKey({ columns: [t.orgId, t.userId] })],
+);
+
+/** Channels held back by quiet hours or for a digest, until release_at. */
+export const deferredNotifications = mysqlTable(
+	"deferred_notifications",
+	{
+		id: varchar({ length: 36 }).primaryKey(),
+		orgId: varchar({ length: 255 }).notNull(),
+		userId: varchar({ length: 255 }).notNull(),
+		notification: varchar({ length: 255 }).notNull(),
+		channel: varchar({ length: 16 }).$type<"in-app" | "email" | "sms" | "push">().notNull(),
+		data: json(),
+		// the delivery's idempotency key: one deferral per key and channel
+		key: varchar("idempotency_key", { length: 255 }).notNull(),
+		digest: boolean().notNull(),
+		releaseAt: ts().notNull(),
+		createdAt: ts().notNull().defaultNow(),
+	},
+	(t) => [
+		uniqueIndex("deferred_notifications_key").on(t.key, t.channel),
+		index("deferred_notifications_due").on(t.releaseAt),
+	],
 );

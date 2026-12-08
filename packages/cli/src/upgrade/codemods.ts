@@ -1,21 +1,27 @@
 import { addonPackages } from "./codemods/addon-packages.ts";
 import { appOwnedAuth } from "./codemods/app-owned-auth.ts";
 import { authPackage } from "./codemods/auth-package.ts";
+import { authzMemberGrants } from "./codemods/authz-member-grants.ts";
 import { authzPackage } from "./codemods/authz-package.ts";
 import { authzRoles } from "./codemods/authz-roles.ts";
 import { authzStores } from "./codemods/authz-stores.ts";
 import { corePackage } from "./codemods/core-package.ts";
 import { dbTesting } from "./codemods/db-testing.ts";
 import { deployLedger } from "./codemods/deploy-ledger.ts";
+import { emailDelivery } from "./codemods/email-delivery.ts";
 import { emailV2 } from "./codemods/email-v2.ts";
 import { errorOptions } from "./codemods/error-options.ts";
 import { frameworkTests } from "./codemods/framework-tests.ts";
+import { httpHardening } from "./codemods/http-hardening.ts";
 import { httpLimits } from "./codemods/http-limits.ts";
 import { httpPackage } from "./codemods/http-package.ts";
 import { jobsDrivers } from "./codemods/jobs-drivers.ts";
 import { migrationStatus } from "./codemods/migration-status.ts";
+import { notificationRoutesFactory } from "./codemods/notification-routes.ts";
 import { notifierRoles } from "./codemods/notifier-roles.ts";
 import { packageCommands } from "./codemods/package-commands.ts";
+import { schemaUrlCodemod } from "./codemods/schema-url.ts";
+import { storageUploads } from "./codemods/storage-uploads.ts";
 import { tablesInModules } from "./codemods/tables-in-modules.ts";
 import type { UpgradeContext } from "./context.ts";
 
@@ -52,4 +58,10 @@ export const CODEMODS: readonly Codemod[] = [
 	tablesInModules,
 	errorOptions,
 	migrationStatus,
+	schemaUrlCodemod,
+	emailDelivery,
+	notificationRoutesFactory,
+	httpHardening,
+	storageUploads,
+	authzMemberGrants,
 ];

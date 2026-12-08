@@ -4,9 +4,9 @@ import { mkdir, readdir, readFile, writeFile } from "node:fs/promises";
 import { dirname, join, relative, sep } from "node:path";
 import { stringify } from "yaml";
 import type { AppOptions, EnvVar, Feature } from "../features/types.ts";
-import { cliVersion, TEMPLATES_DIR, versionOf } from "../paths.ts";
+import { cliVersion, localPackageSpecs, TEMPLATES_DIR, versionOf } from "../paths.ts";
 import { pmCommands } from "../pm.ts";
-import type { ProjectConfig } from "../project/config.ts";
+import { type ProjectConfig, schemaUrl } from "../project/config.ts";
 import { isApplicable, resolveFeatures } from "./resolve.ts";
 import { fillSlots, type SlotFill } from "./slots.ts";
 
@@ -122,6 +122,25 @@ export function envFile(vars: EnvVar[], kind: "example" | "dev" | "test"): strin
 	return `${lines.join("\n")}\n`;
 }
 
+/** `createFinalSchema` for variables required only by another's value (`requiredWhen`). */
+function envRequirements(vars: EnvVar[]): string {
+	const checks = vars.flatMap(({ key, requiredWhen }) => {
+		if (!requiredWhen) return [];
+		const message = `${key} is required when ${requiredWhen.key} is ${requiredWhen.values.join(" or ")}`;
+		return [
+			`\t\t\tif (${JSON.stringify(requiredWhen.values)}.includes(String(values.${requiredWhen.key})) && values.${key} === undefined)
+\t\t\t\tctx.addIssue({ code: "custom", path: ["${key}"], message: "${message}" });`,
+		];
+	});
+	if (checks.length === 0) return "";
+	return `
+\t// some variables are required only for the driver chosen by another
+\tcreateFinalSchema: (shape) =>
+\t\tz.object(shape).superRefine((values, ctx) => {
+${checks.join("\n")}
+\t\t}),`;
+}
+
 export function envModule(vars: EnvVar[]): string {
 	const fields = vars.map((v) => `\t\t${v.key}: ${v.schema},`).join("\n");
 	return `import { createEnv } from "@t3-oss/env-core";
@@ -137,7 +156,7 @@ export const env = createEnv({
 ${fields}
 	},
 	runtimeEnv: process.env,
-	emptyStringAsUndefined: true,
+	emptyStringAsUndefined: true,${envRequirements(vars)}
 });
 `;
 }
@@ -193,6 +212,10 @@ export function packageJson(options: AppOptions, features: Feature[], pmVersion?
 		dependencies: sortObject(dependencies),
 		devDependencies: sortObject(devDependencies),
 	};
+	// local builds must also win where a tatara package pulls in another (peers); pnpm reads
+	// overrides from pnpm-workspace.yaml
+	const local = localPackageSpecs();
+	if (local && options.packageManager !== "pnpm") pkg.overrides = sortObject(local);
 	return `${JSON.stringify(pkg, null, "\t")}\n`;
 }
 
@@ -226,6 +249,13 @@ export function pnpmWorkspace(features: Feature[]): string {
 		"minimumReleaseAgeExclude:",
 		'  - "@tatara/*"',
 	);
+	const local = localPackageSpecs();
+	if (local) {
+		lines.push(
+			"overrides:",
+			...Object.entries(local).map(([name, spec]) => `  "${name}": "${spec}"`),
+		);
+	}
 	return `${lines.join("\n")}\n`;
 }
 
@@ -305,7 +335,7 @@ export async function renderApp(
 	if (options.packageManager === "pnpm") files.set("pnpm-workspace.yaml", pnpmWorkspace(features));
 
 	const config: ProjectConfig = {
-		$schema: "https://raw.githubusercontent.com/mohammed-bageri/tatara/main/schema/tatara.json",
+		$schema: schemaUrl(cliVersion()),
 		version: cliVersion(),
 		name: options.name,
 		orm: options.orm,
@@ -315,6 +345,8 @@ export async function renderApp(
 		addons: options.addons,
 		packageManager: options.packageManager,
 	};
+	const registries = features.flatMap((f) => f.registries ?? []);
+	if (registries.length > 0) config.registries = registries;
 	files.set("tatara.json", `${JSON.stringify(config, null, "\t")}\n`);
 	return files;
 }

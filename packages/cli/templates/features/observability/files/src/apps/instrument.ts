@@ -6,7 +6,9 @@ if (env.OTEL_EXPORTER_OTLP_ENDPOINT) {
 	const { registerInstrumentationHooks } = await import("@tatara/observability/hooks");
 	await registerInstrumentationHooks();
 	const { startTelemetry } = await import("@tatara/observability");
+	const { redactPath } = await import("#core/http/redact");
 	startTelemetry({
+		redactPath,
 		serviceName: env.OTEL_SERVICE_NAME,
 		endpoint: env.OTEL_EXPORTER_OTLP_ENDPOINT,
 		sampleRatio: env.OTEL_TRACES_SAMPLE_RATIO,

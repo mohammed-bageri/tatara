@@ -3,7 +3,8 @@
 Part of [tatara](https://github.com/mohammed-bageri/tatara). `tatara new --addons ai` wires it up.
 
 One AI client over Gemini and OpenAI: a default provider, a fallback when the default runs out,
-native PDF/image input, JSON mode, embeddings and per-call cost estimates. The SDKs are optional
+streaming, tool calling, structured output, native PDF/image input, embeddings and per-call cost
+estimates. The SDKs are optional
 peers: install `@google/genai` for Gemini and `openai` for OpenAI.
 
 ## Use
@@ -32,9 +33,69 @@ const res = await ai.generateText(prompt, {
 });
 res.text; res.provider; res.model; res.usage; res.costUsd; res.raw;
 
-const { data } = await ai.generateJson(prompt, zodSchema); // JSON mode, tolerant parse, validate
+const { data } = await ai.generateJson(prompt, zodSchema); // JSON Schema output, tolerant parse, validate
 const { embeddings, model } = await ai.embed(texts, { dimensions: 768 });
 ```
+
+**Structured output.** `generateJson` sends a zod 4 schema's JSON Schema: OpenAI
+`json_schema` (strict when every key is required and objects are closed, as strict mode needs),
+Gemini `responseJsonSchema` (cut to the keywords Gemini accepts). A schema without a JSON Schema
+(a transform, a bare `{ parse }`), `structured: false`, or a custom provider gets plain JSON mode.
+The reply is validated by the schema either way.
+
+**Streaming.** `ai.stream(prompt, options)` is an async iterable of text deltas; `await
+stream.result` has the text, `usage`, `costUsd` and `finishReason`. Retries and the fallback apply
+until the first delta. Cancel with `signal` or `stream.abort()`; breaking out of the loop cancels
+the provider's request too. `sseResponse` turns a stream into a `text/event-stream` Response
+(`delta`, then `done` or `error`), so a Hono route is one line:
+
+```ts
+app.post("/chat", (c) => {
+	const signal = c.req.raw.signal; // a disconnect cancels the model call
+	return sseResponse(ai.stream(prompt, { signal }), { signal, onDone: (r) => saveUsage(r) });
+});
+```
+
+**Tools.** Define tools with zod and let `runTools` do the loop: it calls the model, runs the
+tools it asks for (in parallel, each bounded by `toolTimeoutMs`, default 30s), feeds the results
+back, and repeats up to `maxSteps` (default 5) model calls, the last with tools off so the model
+must answer. Bad arguments, unknown tools, throws and timeouts go back to the model as
+`{ "error": ... }` and are listed in `steps`. `usage` and `costUsd` are summed over every call.
+
+```ts
+const weather = defineTool({
+	name: "weather",
+	description: "Current weather in a city",
+	parameters: z.object({ city: z.string() }),
+	execute: async ({ city }, { signal }) => fetchWeather(city, signal),
+});
+const res = await ai.runTools("Is it hot in Riyadh?", { tools: [weather], maxSteps: 4 });
+res.text; res.steps; res.messages; res.usage; res.costUsd;
+```
+
+`generateText(prompt, { tools })` only returns the model's `toolCalls`, for your own loop; pass
+the turns back in `messages` (with `providerData`, which carries Gemini's thought signatures).
+OpenAI takes no tools with a file.
+
+**Retries and deadlines.** `retry` (per call, or `retryDelaysMs` on the client) takes a profile
+from `RETRY_PROFILES`: `interactive` (one retry after 500 ms, for a user waiting), `batch` (1s, 2s,
+4s, the default) or `none`, or your own delays. `deadlineMs` caps a whole call, retries and
+fallback included, with an `AITimeoutError` (`TIMEOUT`, 504). The call is not cancelled: the
+reply is billed anyway, so `error.late` settles with it to record its usage and cost.
+
+```ts
+try {
+	return await ai.generateText(prompt, { retry: "interactive", deadlineMs: 12_000 });
+} catch (error) {
+	if (isTimeoutError(error)) error.late.then(storeLateReply, () => {});
+	throw error;
+}
+```
+
+**Embedding dimensions.** With `dimensions` (or the provider's `embeddingDimensions`), a vector
+of another length is an `EmbeddingDimensionError` (`DIMENSION_MISMATCH`, with `expected`,
+`actual` and the billed `usage`), never a stored mismatch. `cosineSimilarity` throws the same
+error for vectors of different lengths.
 
 **Files.** PDFs and images go to the model as raw bytes (Gemini `inlineData`, OpenAI Responses
 `input_file` / `input_image` with `fileModel`, default `gpt-4o`). The model reads them natively,
@@ -60,7 +121,7 @@ Every failure is an `AIError` with a `code`, a `kind`, a `statusCode` and the `p
 | `exhaustion` | `QUOTA_EXCEEDED`, `BILLING_ERROR`, `MODEL_UNAVAILABLE` | yes |
 | `safety` | `SAFETY_FILTER` | no |
 | `auth` | `INVALID_API_KEY` (also: no key configured) | no |
-| `other` | `INVALID_RESPONSE` (JSON), `AI_ERROR` | no |
+| `other` | `INVALID_RESPONSE` (JSON), `MAX_TOKENS`, `TIMEOUT`, `DIMENSION_MISMATCH`, `AI_ERROR` | no |
 
 Network errors and 5xx are retried on the same provider first (`retryDelaysMs`, default
 1s/2s/4s). After an exhaustion error the provider goes to the back of the line for `cooldownMs`,
@@ -70,15 +131,38 @@ who answered.
 
 ## Your own provider
 
-Any name in `providers` can take an `AIProvider`: `{ configured, generate(request), embed?,
-embeddingModel?, classifyError?, label? }`. Tests use one as a fake, so no test calls a network.
-`geminiProvider` and `openaiProvider` take a `client` to reuse or fake the SDK.
+Any name in `providers` can take an `AIProvider`: `{ configured, generate(request), stream?,
+embed?, embeddingModel?, embeddingDimensions?, classifyError?, label? }`. Without `stream`, a
+stream is one `generate` reply. `geminiProvider` and `openaiProvider` take a `client` to reuse or
+fake the SDK.
 
-Also exported: `parseAiJson`, `cosineSimilarity`, `estimateCostUsd`, `DEFAULT_PRICING`, the
-classifiers (`classifyGeminiError`, `classifyOpenAIError`, `classifyError`), `isAIError`,
-`isExhaustionError`, `isTransientError`.
+Also exported: `parseAiJson`, `cosineSimilarity`, `toJsonSchema`, `estimateCostUsd`,
+`DEFAULT_PRICING`, the classifiers (`classifyGeminiError`, `classifyOpenAIError`,
+`classifyError`), `isAIError`, `isExhaustionError`, `isTransientError`, `isTimeoutError`.
+
+## Fake provider
+
+`@tatara/ai/testing` has a deterministic fake provider: rules matched by prompt substring,
+pattern or predicate, replies as text, JSON, tool calls, errors or delays, word-by-word
+streaming, and hashed bag-of-words embeddings (same text, same unit vector; `dimensions`
+honoured). It records `calls` and `embedded`.
+
+```ts
+import { createFakeAI, fakeProvider } from "@tatara/ai/testing";
+
+const { ai, provider } = createFakeAI({
+	rules: [
+		{ match: /<source key="S1"/, reply: { json: { answerable: true, citations: ["S1"] } } },
+		{ match: "weather", reply: { toolCalls: [{ name: "weather", arguments: { city: "Riyadh" } }] } },
+		{ match: "slow", reply: { text: "late", delayMs: 20_000 } },
+	],
+	fallback: { json: { answerable: false, citations: [] } },
+	embeddingDimensions: 768,
+});
+// or as one provider among others: createAI({ providers: { fixture: fakeProvider({...}) }, ... })
+```
 
 ## Tests
 
-Unit tests use fake providers and fake SDK clients. `TATARA_TEST_GEMINI_API_KEY` /
+Unit tests use the fake provider and fake SDK clients. `TATARA_TEST_GEMINI_API_KEY` /
 `TATARA_TEST_OPENAI_API_KEY` turn on `src/live.test.ts`, which calls the real APIs.

@@ -37,6 +37,7 @@
 	},
 	"peerDependencies": {
 		"@aws-sdk/client-s3": "^3.1152.0",
+		"@aws-sdk/s3-presigned-post": "^3.1152.0",
 		"@aws-sdk/s3-request-presigner": "^3.1152.0",
 		"@google-cloud/storage": "^7.19.0",
 		"@tatara/core": "^0.2.1",
@@ -44,6 +45,7 @@
 	},
 	"devDependencies": {
 		"@aws-sdk/client-s3": "^3.1152.0",
+		"@aws-sdk/s3-presigned-post": "3.1160.0",
 		"@aws-sdk/s3-request-presigner": "^3.1152.0",
 		"@google-cloud/storage": "^7.22.0",
 		"@tatara/core": "workspace:^",
@@ -63,6 +65,9 @@
 	},
 	"peerDependenciesMeta": {
 		"@aws-sdk/client-s3": {
+			"optional": true
+		},
+		"@aws-sdk/s3-presigned-post": {
 			"optional": true
 		},
 		"@aws-sdk/s3-request-presigner": {

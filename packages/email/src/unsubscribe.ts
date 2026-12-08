@@ -74,7 +74,7 @@ export function createUnsubscribePage(options: {
 			const reason = await options.suppressions.reason(job.orgId, job.recipient);
 			return { job, unsubscribed: reason !== null };
 		},
-		/** suppresses the address (idempotent: an earlier reason stays); null: invalid link */
+		/** suppresses the address (idempotent: an earlier bounce or complaint stays); null: invalid link */
 		async unsubscribe(token: string): Promise<EmailJob | null> {
 			const job = await jobOf(token);
 			if (!job) return null;

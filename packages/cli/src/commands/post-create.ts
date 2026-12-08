@@ -3,10 +3,13 @@ import { mkdir, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { x } from "tinyexec";
 import { generate } from "../generators/index.ts";
+import { binEntry } from "../project/bin.ts";
 import type { Project } from "../project/config.ts";
 
 async function bin(project: Project, name: string, args: string[]) {
-	const result = await x(join(project.root, "node_modules/.bin", name), args, {
+	const entry = binEntry(project.root, name);
+	if (!entry) throw new Error(`${name} is not installed in ${project.root}`);
+	const result = await x(process.execPath, [entry, ...args], {
 		nodeOptions: { cwd: project.root },
 		throwOnError: false,
 	});

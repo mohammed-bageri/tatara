@@ -1,3 +1,5 @@
+import type { AIUsage } from "./types.ts";
+
 export type AIErrorCode =
 	| "QUOTA_EXCEEDED"
 	| "BILLING_ERROR"
@@ -5,6 +7,9 @@ export type AIErrorCode =
 	| "SAFETY_FILTER"
 	| "INVALID_API_KEY"
 	| "INVALID_RESPONSE"
+	| "MAX_TOKENS"
+	| "TIMEOUT"
+	| "DIMENSION_MISMATCH"
 	| "AI_ERROR";
 
 /**
@@ -20,6 +25,9 @@ const KINDS: Record<AIErrorCode, AIErrorKind> = {
 	SAFETY_FILTER: "safety",
 	INVALID_API_KEY: "auth",
 	INVALID_RESPONSE: "other",
+	MAX_TOKENS: "other",
+	TIMEOUT: "other",
+	DIMENSION_MISMATCH: "other",
 	AI_ERROR: "other",
 };
 
@@ -30,6 +38,9 @@ const STATUS: Record<AIErrorCode, number> = {
 	SAFETY_FILTER: 422,
 	INVALID_API_KEY: 500,
 	INVALID_RESPONSE: 502,
+	MAX_TOKENS: 400,
+	TIMEOUT: 504,
+	DIMENSION_MISMATCH: 502,
 	AI_ERROR: 503,
 };
 
@@ -38,6 +49,9 @@ export interface AIErrorOptions {
 	statusCode?: number;
 	provider?: string;
 	cause?: unknown;
+	/** Tokens the failed call still used (and was billed for) */
+	usage?: AIUsage | undefined;
+	costUsd?: number | null | undefined;
 }
 
 export class AIError extends Error {
@@ -45,6 +59,9 @@ export class AIError extends Error {
 	readonly statusCode: number;
 	/** The provider that failed; set by the client when a provider leaves it out */
 	provider: string | undefined;
+	/** Set when the provider answered and billed the call, e.g. a truncated or unparseable reply */
+	readonly usage: AIUsage | undefined;
+	readonly costUsd: number | null | undefined;
 
 	constructor(message: string, code: AIErrorCode, options: AIErrorOptions = {}) {
 		super(message, options.cause === undefined ? undefined : { cause: options.cause });
@@ -52,11 +69,52 @@ export class AIError extends Error {
 		this.code = code;
 		this.statusCode = options.statusCode ?? STATUS[code];
 		this.provider = options.provider;
+		this.usage = options.usage;
+		this.costUsd = options.costUsd;
 	}
 
 	get kind(): AIErrorKind {
 		return KINDS[this.code];
 	}
+}
+
+/**
+ * The call passed its `deadlineMs`. It was not cancelled: `late` settles with the reply (or the
+ * error) when it arrives, so its usage and cost can still be recorded.
+ */
+export class AITimeoutError<R = unknown> extends AIError {
+	readonly deadlineMs: number;
+	readonly late: Promise<R>;
+
+	constructor(deadlineMs: number, late: Promise<R>, provider?: string) {
+		super(`AI call passed its ${deadlineMs} ms deadline`, "TIMEOUT", { provider });
+		this.name = "AITimeoutError";
+		this.deadlineMs = deadlineMs;
+		// nobody may ever read `late`: its rejection must not be unhandled
+		late.catch(() => {});
+		this.late = late;
+	}
+}
+
+/** A vector whose length is not the one asked for (or not the other vector's). */
+export class EmbeddingDimensionError extends AIError {
+	readonly expected: number;
+	readonly actual: number;
+
+	constructor(expected: number, actual: number, options: AIErrorOptions = {}) {
+		super(
+			`AI embedding has ${actual} dimensions where ${expected} were expected`,
+			"DIMENSION_MISMATCH",
+			options,
+		);
+		this.name = "EmbeddingDimensionError";
+		this.expected = expected;
+		this.actual = actual;
+	}
+}
+
+export function isTimeoutError(error: unknown): error is AITimeoutError {
+	return error instanceof AITimeoutError;
 }
 
 export function isAIError(error: unknown, code?: AIErrorCode): error is AIError {
@@ -194,4 +252,19 @@ export function classifyError(error: unknown, label?: string): AIError {
 /** True when the model refused the prompt itself (a safety block), not when a request failed. */
 export function isBlockedResponse(error: unknown): error is AIError {
 	return error instanceof AIError && error.code === "SAFETY_FILTER" && error.cause === undefined;
+}
+
+/** One non-empty vector per input, or an INVALID_RESPONSE error (never a silent short list). */
+export function checkedVectors(
+	vectors: (number[] | undefined)[] | undefined,
+	expected: number,
+): number[][] {
+	const list = vectors ?? [];
+	if (list.length !== expected || list.some((v) => !v || v.length === 0)) {
+		throw new AIError(
+			`AI embeddings came back incomplete (${list.filter((v) => v?.length).length} of ${expected})`,
+			"INVALID_RESPONSE",
+		);
+	}
+	return list as number[][];
 }

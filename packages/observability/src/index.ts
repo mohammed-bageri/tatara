@@ -1,4 +1,5 @@
-/** @tatara/observability: OpenTelemetry over OTLP, Hono request tracing, and trace ids in logs. */
+/** @tatara/observability: OpenTelemetry over OTLP, Hono request tracing, metrics, and trace ids in logs. */
+import { createRequire } from "node:module";
 import { httpInstrumentationMiddleware } from "@hono/otel";
 import { trace } from "@opentelemetry/api";
 import { getNodeAutoInstrumentations } from "@opentelemetry/auto-instrumentations-node";
@@ -34,6 +35,31 @@ export interface TelemetryOptions {
 	spanProcessors?: SpanProcessor[];
 	/** hides secrets that travel in paths (tokens in links) from span names and attributes */
 	redactPath?: (text: string) => string;
+	/**
+	 * true: log records (pino's, through its auto-instrumentation, or `logs.getLogger()`'s) go to
+	 * `endpoint` over OTLP too; false: none are exported. Unset, the SDK decides from the
+	 * `OTEL_LOGS_EXPORTER` / `OTEL_EXPORTER_OTLP_*` environment variables, as before.
+	 */
+	logs?: boolean;
+}
+
+type LogRecordProcessor = NonNullable<
+	NonNullable<ConstructorParameters<typeof NodeSDK>[0]>["logRecordProcessors"]
+>[number];
+
+/**
+ * The OTLP log exporter and batch processor the SDK itself ships with: loaded from its own
+ * dependencies, so the app installs nothing more for logs.
+ */
+function otlpLogs(url: string, headers: Record<string, string> | undefined): LogRecordProcessor {
+	const sdk = createRequire(createRequire(import.meta.url).resolve("@opentelemetry/sdk-node"));
+	const { OTLPLogExporter } = sdk("@opentelemetry/exporter-logs-otlp-http") as {
+		OTLPLogExporter: new (config: { url: string; headers?: Record<string, string> }) => unknown;
+	};
+	const { BatchLogRecordProcessor } = sdk("@opentelemetry/sdk-logs") as {
+		BatchLogRecordProcessor: new (options: { exporter: unknown }) => LogRecordProcessor;
+	};
+	return new BatchLogRecordProcessor({ exporter: new OTLPLogExporter({ url, headers }) });
 }
 
 /** Rewrites span names and string attributes through `redact` before they are exported. */
@@ -78,6 +104,11 @@ export function startTelemetry(options: TelemetryOptions): NodeSDK | null {
 				exporter: new OTLPTraceExporter({ url: `${base}/v1/traces`, headers: options.headers }),
 			}),
 		],
+		...(options.logs === undefined
+			? {}
+			: {
+					logRecordProcessors: options.logs ? [otlpLogs(`${base}/v1/logs`, options.headers)] : [],
+				}),
 		metricReaders: [
 			new PeriodicExportingMetricReader({
 				exporter: new OTLPMetricExporter({ url: `${base}/v1/metrics`, headers: options.headers }),
@@ -109,7 +140,10 @@ export function startTelemetry(options: TelemetryOptions): NodeSDK | null {
 	return sdk;
 }
 
-/** Traces each Hono request (route, status, duration) as a span, joining an incoming trace. */
+/**
+ * Traces each Hono request (route, status, duration) as a span, joining an incoming trace, and
+ * records `http.server.request.duration` (by method, route and status).
+ */
 export function httpTracing(serviceName: string): MiddlewareHandler {
 	// typed with the app's own Hono, not the one @hono/otel was built against
 	return httpInstrumentationMiddleware({ serviceName }) as unknown as MiddlewareHandler;
@@ -120,3 +154,13 @@ export function traceIds(): Record<string, string> {
 	const span = trace.getActiveSpan()?.spanContext();
 	return span ? { trace_id: span.traceId, span_id: span.spanId } : {};
 }
+
+export {
+	type Counter,
+	counter,
+	gauge,
+	histogram,
+	instrumentMailer,
+	type MetricOptions,
+	type Recorder,
+} from "./metrics.ts";
