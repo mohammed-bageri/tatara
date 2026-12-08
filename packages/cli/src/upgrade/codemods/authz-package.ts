@@ -1,4 +1,3 @@
-import { glob } from "tinyglobby";
 import { versionOf } from "../../paths.ts";
 import type { Codemod } from "../codemods.ts";
 import type { UpgradeContext } from "../context.ts";
@@ -91,10 +90,7 @@ export const authzPackage: Codemod = {
 			if (!(await ctx.baseline.isUnchanged(path, text))) blockers.push(`${path} is customised`);
 		}
 		const own = new Set([...REGENERATED, ...REMOVED]);
-		const sources = await glob(["src/**/*.ts", "tests/**/*.ts"], {
-			cwd: ctx.project.root,
-			ignore: ["src/generated/**"],
-		});
+		const sources = await ctx.list(["src/**/*.ts", "tests/**/*.ts"]);
 		for (const path of sources) {
 			if (own.has(path)) continue;
 			const text = await ctx.read(path);

@@ -48,6 +48,15 @@ export function postgresStore(db: Queryable): CacheStore {
 			const { rows } = await query(`select value from ${TABLE} where key = $1 and ${LIVE}`, [key]);
 			return (rows[0]?.value as string | undefined) ?? null;
 		},
+		async getMany(keys) {
+			if (keys.length === 0) return [];
+			const { rows } = await query(
+				`select key, value from ${TABLE} where key = any($1) and ${LIVE}`,
+				[keys],
+			);
+			const found = new Map(rows.map((row) => [row.key as string, row.value as string]));
+			return keys.map((key) => found.get(key) ?? null);
+		},
 		async set(key, value, ttlMs) {
 			await sweep();
 			await query(
@@ -112,6 +121,14 @@ export function postgresStore(db: Queryable): CacheStore {
 				[key, by, ttlMs ?? null],
 			);
 			return Number(rows[0]?.value);
+		},
+		async ttl(key) {
+			const { rows } = await query(
+				`select ceil(extract(epoch from (expires_at - now())) * 1000)::bigint as ms
+				 from ${TABLE} where key = $1 and expires_at is not null and ${LIVE}`,
+				[key],
+			);
+			return rows[0] ? Math.max(0, Number(rows[0].ms)) : null;
 		},
 	};
 }

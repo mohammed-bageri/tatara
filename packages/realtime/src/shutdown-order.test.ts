@@ -43,10 +43,30 @@ describe("shutdown order", () => {
 			order.push(`http (realtime ${status})`);
 		});
 		await attached;
+		// a process that only publishes opens its Redis connection on the first publish, after the
+		// hooks of whatever does the publishing (a worker draining its jobs)
+		const publisher = createRealtime({
+			driver: "socketio",
+			adapter: {
+				kind: "redis",
+				redis: () =>
+					({
+						publish: async () => 1,
+						ping: async () => "PONG",
+						quit: async () => void order.push("publisher redis"),
+						disconnect: () => {},
+						status: "ready",
+					}) as never,
+			},
+			tickets: memoryTickets(),
+			allowOrigin: () => true,
+			logger: pino({ level: "silent" }),
+		});
+		await publisher.publishToOrg("o1", "x", {});
 		await shutdown(0);
 
-		// the sockets are already closed when the server's hook runs, and the database goes last
-		expect(order).toEqual(["http (realtime unhealthy)", "database"]);
+		// the sockets are already closed when the server's hook runs, and connections go last
+		expect(order).toEqual(["http (realtime unhealthy)", "database", "publisher redis"]);
 		expect(exit).toHaveBeenCalledWith(0);
 		exit.mockRestore();
 	});

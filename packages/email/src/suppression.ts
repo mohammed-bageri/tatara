@@ -17,7 +17,11 @@ export function emailHash(address: string): string {
 export interface SuppressionStore {
 	/** the reasons recorded for those hashes in the org; hashes without one are absent */
 	find(orgId: string, hashes: readonly string[]): Promise<Map<string, SuppressionReason>>;
-	/** records it unless the org already has that hash: the first reason stays */
+	/**
+	 * Records the reason for the hash in the org. An existing "unsubscribed" is replaced by
+	 * "bounced" or "complained" (those stop all mail, an unsubscribe only mail with a link);
+	 * otherwise the first reason stays.
+	 */
 	add(entry: {
 		orgId: string;
 		hash: string;
@@ -25,6 +29,11 @@ export interface SuppressionStore {
 		/** the queued email it came from, when known */
 		sourceJobId: string | null;
 	}): Promise<void>;
+}
+
+/** Whether `next` replaces `existing` in a store: only a bounce or complaint replaces an unsubscribe. */
+export function replacesSuppression(existing: SuppressionReason, next: SuppressionReason): boolean {
+	return existing === "unsubscribed" && next !== "unsubscribed";
 }
 
 export type SuppressedSend =

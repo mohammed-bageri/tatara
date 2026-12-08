@@ -35,8 +35,8 @@ export interface DeliveryOutcome {
 }
 
 /**
- * Due for retry: `failed` with `nextAttemptAt <= now`, or `pending` created before `staleBefore`,
- * or `running` claimed before `staleBefore` (a crashed runner).
+ * Due for retry: `failed` with `nextAttemptAt <= now`, or `running` claimed before `staleBefore`
+ * (a crashed runner).
  */
 export interface DueFilter {
 	now: Date;
@@ -51,13 +51,23 @@ export interface EventStore<Executor = unknown> {
 	/** Writes events with the caller's transaction, so they exist exactly when it commits. */
 	insertEvents(executor: Executor, events: readonly NewEvent[]): Promise<void>;
 	/**
+	 * Optional: `insertEvents`, with the events already marked published at `publishedAt` (their
+	 * dispatch was enqueued in the same transaction), so the relay never picks them up.
+	 */
+	insertPublishedEvents?(
+		executor: Executor,
+		events: readonly NewEvent[],
+		publishedAt: Date,
+	): Promise<void>;
+	/**
 	 * In one transaction: locks up to `limit` unpublished events in outbox order (only `ids`, when
-	 * given), skipping rows another relay holds; passes them to `publish`; marks published the ids
-	 * it returns. Returns how many were marked. A failure leaves every row unpublished.
+	 * given), skipping rows another relay holds; passes them to `publish`, with the transaction
+	 * when the store has one; marks published the ids it returns. Returns how many were marked. A
+	 * failure leaves every row unpublished.
 	 */
 	relayBatch(
 		options: { ids?: readonly string[]; limit: number; now: Date },
-		publish: (events: { id: string; orgId: string | null }[]) => Promise<string[]>,
+		publish: (events: { id: string; orgId: string | null }[], tx?: Executor) => Promise<string[]>,
 	): Promise<number>;
 	findEvent(id: string): Promise<EventRecord | null>;
 	/** Creates the delivery as `running` under `token`; null when the pair already has one. */
@@ -73,6 +83,12 @@ export interface EventStore<Executor = unknown> {
 	claimDueDelivery(input: DueFilter & { id: string; token: string }): Promise<Delivery | null>;
 	/** Records an outcome, only while `claim.token` still holds the delivery; clears the claim. */
 	settleDelivery(claim: DeliveryClaim, outcome: DeliveryOutcome): Promise<void>;
+	/**
+	 * Sets `claimedAt` to `now` while `claim.token` still holds the delivery, so a handler that runs
+	 * longer than `staleClaimMs` is not taken for a crashed one. Without it, a slow handler can be
+	 * retried while it still runs.
+	 */
+	renewDelivery?(claim: DeliveryClaim, now: Date): Promise<void>;
 	/**
 	 * Ids of events named `names`, that occurred at or after `occurredSince` and were published at
 	 * or before `publishedBefore`, with no delivery for `subscriber`; oldest first.

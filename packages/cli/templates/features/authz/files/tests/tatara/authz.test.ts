@@ -84,7 +84,12 @@ describe("/api/authorization", () => {
 		const audit = await api.get<{ data: { changeType: string }[] }>("/api/authorization/audit", {
 			headers,
 		});
-		expect(audit.body.data.map((a) => a.changeType)).toEqual(["member_role_assigned", "role_created"]);
+		// the last is the test helper's grant of admin, made by the system
+		expect(audit.body.data.map((a) => a.changeType)).toEqual([
+			"member_role_assigned",
+			"role_created",
+			"member_role_assigned",
+		]);
 	});
 
 	it("denies a permission with an overlay even when a role grants it", async () => {

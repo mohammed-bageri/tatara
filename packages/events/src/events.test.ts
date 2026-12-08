@@ -395,9 +395,157 @@ describe("relay", () => {
 		);
 		await vi.waitFor(() => expect(rec.seen).toEqual([id]));
 	});
+
+	it("without jobs, runs the subscribers only after the relay's transaction committed", async () => {
+		const publishedWhenHandled: (Date | null | undefined)[] = [];
+		let store: ReturnType<typeof setup>["store"] | undefined;
+		const sub = defineSubscriber({
+			name: "notes.audit",
+			event: noteCreated.name,
+			async handle(e) {
+				publishedWhenHandled.push(store?.events.find((x) => x.id === e.id)?.publishedAt);
+			},
+		});
+		const ctx = setup([sub], { jobs: undefined });
+		store = ctx.store;
+		const id = await ctx.events.emit(undefined, noteCreated, { payload: { noteId: "n" } });
+		expect(await ctx.events.relay({ ids: [id] })).toBe(1);
+		expect(publishedWhenHandled).toHaveLength(1);
+		expect(publishedWhenHandled[0]).toBeInstanceOf(Date);
+	});
+});
+
+describe("with a transactional jobs driver", () => {
+	function transactional(
+		extra: Partial<EventsOptions<MemoryTransaction | undefined, typeof definitions>> = {},
+	) {
+		const store = memoryEventStore();
+		const sent: { data: unknown[]; orgId?: string | null; executor: unknown }[] = [];
+		const jobs = {
+			driver: { transactional: true },
+			enqueue: vi.fn(async () => "job"),
+			enqueueMany: vi.fn(
+				async (
+					_topic: string,
+					data: unknown[],
+					opts?: { orgId?: string | null; executor?: unknown },
+				) => {
+					sent.push({ data, orgId: opts?.orgId, executor: opts?.executor });
+					return data.map(() => "job");
+				},
+			),
+		};
+		const events = createEvents({
+			store,
+			transaction: (fn) => store.transaction(fn),
+			events: definitions,
+			subscribers: [],
+			jobs: jobs as never,
+			jobsExecutor: (tx) => ({ outbox: tx }),
+			logger,
+			...extra,
+		});
+		return { store, events, jobs, sent };
+	}
+
+	it("enqueues the dispatch in the emitting transaction and stores the event published", async () => {
+		const { store, events, sent, jobs } = transactional();
+		let tx: MemoryTransaction | undefined;
+		const ids = await events.transaction(async (t) => {
+			tx = t;
+			return events.emitMany(t, noteCreated, [
+				{ payload: { noteId: "a" }, orgId: "o1" },
+				{ payload: { noteId: "b" }, orgId: "o2" },
+				{ payload: { noteId: "c" }, orgId: "o1" },
+			]);
+		});
+		expect(sent).toEqual([
+			{ data: [{ eventId: ids[0] }, { eventId: ids[2] }], orgId: "o1", executor: { outbox: tx } },
+			{ data: [{ eventId: ids[1] }], orgId: "o2", executor: { outbox: tx } },
+		]);
+		expect(store.events.every((e) => e.publishedAt !== null)).toBe(true);
+		await flush();
+		// no post-commit publish, and nothing left for the relay
+		expect(await events.relay()).toBe(0);
+		expect(jobs.enqueueMany).toHaveBeenCalledTimes(2);
+		expect(jobs.enqueue).not.toHaveBeenCalled();
+	});
+
+	it("relays events stored the old way in the relay's own transaction, once", async () => {
+		const { store, sent } = transactional();
+		// a store without insertPublishedEvents leaves the events to the relay
+		const { insertPublishedEvents: _, ...older } = store;
+		const relayed = createEvents({
+			store: older,
+			events: definitions,
+			subscribers: [],
+			jobs: {
+				driver: { transactional: true },
+				enqueue: async () => "job",
+				enqueueMany: async (
+					_t: string,
+					d: unknown[],
+					o?: { orgId?: string | null; executor?: unknown },
+				) => {
+					sent.push({ data: d, orgId: o?.orgId, executor: o?.executor });
+					return [];
+				},
+			} as never,
+			jobsExecutor: (tx) => ({ outbox: tx }),
+			logger,
+		});
+		const id = await relayed.emit(undefined, noteCreated, { payload: { noteId: "n" } });
+		expect(sent).toEqual([]);
+		expect(await relayed.relay()).toBe(1);
+		expect(sent).toEqual([
+			{ data: [{ eventId: id }], orgId: null, executor: { outbox: { pending: [] } } },
+		]);
+		expect(await relayed.relay()).toBe(0);
+	});
+
+	it("marks nothing when the in-transaction enqueue fails", async () => {
+		const { store, events, jobs } = transactional();
+		await events.emit(undefined, noteCreated, { payload: { noteId: "n" } });
+		jobs.enqueueMany.mockRejectedValueOnce(new Error("insert failed"));
+		await expect(events.relay()).rejects.toThrow("insert failed");
+		expect(store.events[0]?.publishedAt).toBeNull();
+		expect(await events.relay()).toBe(1);
+	});
+
+	it("ignores jobsExecutor when the driver cannot write in a transaction", async () => {
+		const { events, jobs, published } = setup([], { jobsExecutor: () => ({ outbox: true }) });
+		const id = await events.transaction((tx) =>
+			events.emit(tx, noteCreated, { payload: { noteId: "n" } }),
+		);
+		await expect.poll(() => published.map((p) => p.data)).toEqual([{ eventId: id }]);
+		expect(jobs.enqueue.mock.calls[0]?.[2]).not.toHaveProperty("executor");
+	});
 });
 
 describe("dispatch", () => {
+	it("renews a running delivery's claim, so a slow handler is not retried while it runs", async () => {
+		let runs = 0;
+		const slow = defineSubscriber({
+			name: "notes.slow",
+			event: noteCreated.name,
+			async handle() {
+				runs++;
+				await new Promise((r) => setTimeout(r, 400));
+			},
+		});
+		const { events } = setup([slow], { now: () => new Date(), staleClaimMs: 150 });
+		const id = await events.emit(undefined, noteCreated, { payload: { noteId: "n" } });
+		const running = events.dispatch(id);
+		let retried = 0;
+		for (let i = 0; i < 6; i++) {
+			await new Promise((r) => setTimeout(r, 60));
+			retried += await events.retry();
+		}
+		await running;
+		expect(retried).toBe(0);
+		expect(runs).toBe(1);
+	});
+
 	it("runs each matching subscriber once and isolates a failing one", async () => {
 		const ok = recorder("notes.ok");
 		const failing = recorder("notes.failing");

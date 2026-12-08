@@ -28,7 +28,7 @@
 		"typecheck": "tsc --noEmit"
 	},
 	"peerDependencies": {
-		"@tatara/core": "^0.2.1",
+		"@tatara/core": "^0.2.3",
 		"socket.io": "^4.8.4",
 		"@socket.io/redis-adapter": "^8.3.0",
 		"@socket.io/redis-emitter": "^5.1.0",

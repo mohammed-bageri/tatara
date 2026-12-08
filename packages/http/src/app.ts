@@ -7,6 +7,7 @@ import { cors } from "hono/cors";
 import { createMiddleware } from "hono/factory";
 import { HTTPException } from "hono/http-exception";
 import { secureHeaders } from "hono/secure-headers";
+import { type ClientIpOptions, clientIp, trustedProxyOptions, trustProxy } from "./client-ip.ts";
 import { AppError, TooManyRequestsError, ValidationError } from "./errors.ts";
 import { errorBody } from "./response.ts";
 import { requestTimeout, type TimeoutOptions } from "./timeout.ts";
@@ -46,7 +47,14 @@ export function requestContext<E extends HttpEnv>(
 		await next();
 		const ms = Math.round(performance.now() - start);
 		const status = c.res.status;
-		const entry = { method: c.req.method, path: redactPath(c.req.path), status, ms };
+		const entry: Record<string, unknown> = {
+			method: c.req.method,
+			path: redactPath(c.req.path),
+			status,
+			ms,
+		};
+		// the caller's address only once the app said which proxies to believe
+		if (trustedProxyOptions(c)) entry.ip = clientIp(c);
 		if (status >= 500) log.error(entry, "request failed");
 		else log.info(entry, "request");
 	});
@@ -64,8 +72,10 @@ export interface CreateAppOptions<E extends HttpEnv> {
 	timeouts?: TimeoutOptions;
 	/** initial values for the app's own variables, e.g. `{ principal: null, language: "en" }` */
 	defaults?: Defaults<E>;
-	/** hides secrets that travel in paths (tokens in links) from the request log */
+	/** hides secrets that travel in paths (tokens in links) from the request log; see `redactSecretPaths` */
 	redactPath?: (path: string) => string;
+	/** the proxies `clientIp(c)` believes (rate limits, the request log's `ip`) */
+	trustProxy?: ClientIpOptions;
 }
 
 export interface CorsOriginOptions {
@@ -95,6 +105,7 @@ export function corsOrigin(
 /** A plain OpenAPIHono app with request context, secure headers, body limit, /health and /ready. CORS is the app's: Hono's `cors()`. */
 export function createApp<E extends HttpEnv>(options: CreateAppOptions<E>): OpenAPIHono<E> {
 	const app = new OpenAPIHono<E>({ defaultHook: validationHook });
+	if (options.trustProxy) app.use(trustProxy(options.trustProxy) as MiddlewareHandler<E>);
 	app.use(
 		requestContext<E>(options.logger, options.defaults, options.redactPath) as MiddlewareHandler<E>,
 	);

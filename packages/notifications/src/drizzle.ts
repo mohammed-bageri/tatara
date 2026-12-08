@@ -1,6 +1,11 @@
-import { and, count, desc, eq, inArray, isNull, lt, or } from "drizzle-orm";
+import { and, asc, count, desc, eq, inArray, isNull, lt, lte, or } from "drizzle-orm";
 import type { Channel } from "./define.ts";
-import type { NotificationRow, NotificationStore } from "./store.ts";
+import type {
+	DeferredDelivery,
+	NotificationPreferenceStore,
+	NotificationRow,
+	NotificationStore,
+} from "./store.ts";
 
 /** The app's tables (src/modules/notifications/db/notifications.schema.ts), Postgres or MySQL. */
 export interface DrizzleNotificationTables {
@@ -188,6 +193,98 @@ export function drizzleNotificationStore(
 		},
 		async removePushTokens(tokens) {
 			if (tokens.length) await db.delete(p).where(inArray(p.token, [...tokens]));
+		},
+	};
+}
+
+/** The app's preference tables (src/modules/notifications/db/notifications.schema.ts). */
+export interface DrizzlePreferenceTables {
+	// biome-ignore lint/suspicious/noExplicitAny: the same queries run on pg and mysql tables
+	notificationPreferences: any;
+	// biome-ignore lint/suspicious/noExplicitAny: as above
+	deferredNotifications: any;
+}
+
+/** The NotificationPreferenceStore for Drizzle, Postgres or MySQL. */
+export function drizzleNotificationPreferenceStore(
+	// biome-ignore lint/suspicious/noExplicitAny: a pg or mysql drizzle database
+	db: any,
+	tables: DrizzlePreferenceTables,
+): NotificationPreferenceStore {
+	const { notificationPreferences: p, deferredNotifications: d } = tables;
+	const mine = (orgId: string, userId: string) => and(eq(p.orgId, orgId), eq(p.userId, userId));
+	return {
+		async get(orgId, userId) {
+			const [row] = await db.select().from(p).where(mine(orgId, userId));
+			if (!row) return null;
+			return {
+				channels: row.channels ?? {},
+				quietHours:
+					row.quietStart && row.quietEnd ? { start: row.quietStart, end: row.quietEnd } : null,
+				timezone: row.timezone,
+				digest: row.digest,
+				digestHour: row.digestHour,
+			};
+		},
+		async set(orgId, userId, preferences) {
+			const values = {
+				channels: preferences.channels,
+				quietStart: preferences.quietHours?.start ?? null,
+				quietEnd: preferences.quietHours?.end ?? null,
+				timezone: preferences.timezone,
+				digest: preferences.digest,
+				digestHour: preferences.digestHour,
+				updatedAt: new Date(),
+			};
+			// update first, insert when there's no row: the same on pg and mysql
+			const update = () => db.update(p).set(values).where(mine(orgId, userId));
+			if (changed(await update()) === 1) return;
+			try {
+				await db.insert(p).values({ orgId, userId, ...values });
+			} catch (error) {
+				// saved at the same moment by another request
+				if (changed(await update()) !== 1) throw error;
+			}
+		},
+		async defer(item) {
+			const found = async () =>
+				(
+					await db
+						.select({ id: d.id })
+						.from(d)
+						.where(and(eq(d.key, item.key), eq(d.channel, item.channel)))
+				)[0];
+			if (await found()) return;
+			try {
+				await db.insert(d).values({ ...item });
+			} catch (error) {
+				// a retried delivery deferred it first
+				if (!(await found())) throw error;
+			}
+		},
+		async due(now, limit) {
+			const rows = await db
+				.select()
+				.from(d)
+				.where(lte(d.releaseAt, now))
+				.orderBy(asc(d.releaseAt), asc(d.id))
+				.limit(limit);
+			return rows.map(
+				(r: DeferredDelivery): DeferredDelivery => ({
+					id: r.id,
+					orgId: r.orgId,
+					userId: r.userId,
+					notification: r.notification,
+					channel: r.channel,
+					data: r.data,
+					key: r.key,
+					digest: r.digest,
+					releaseAt: r.releaseAt,
+				}),
+			);
+		},
+		async remove(ids) {
+			if (ids.length) await db.delete(d).where(inArray(d.id, [...ids]));
 		},
 	};
 }

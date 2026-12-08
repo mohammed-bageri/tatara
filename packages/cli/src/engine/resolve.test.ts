@@ -27,9 +27,42 @@ describe("validateOptions", () => {
 			{ auth: "none" as const, authMethods: [], addons: ["authz" as const] },
 			/needs an auth provider/,
 		],
+		[
+			{ auth: "none" as const, authMethods: [], addons: ["audit" as const] },
+			/audit add-on needs an auth provider/,
+		],
+		[
+			{
+				orm: "none" as const,
+				database: "none" as const,
+				auth: "none" as const,
+				authMethods: [],
+				addons: ["delete-guards" as const],
+			},
+			/delete-guards add-on needs a database/,
+		],
 	])("rejects %o", (patch, message) => {
 		expect(() => validateOptions({ ...base, ...patch })).toThrow(OptionsError);
 		expect(() => validateOptions({ ...base, ...patch })).toThrow(message);
+	});
+
+	it("needs authz for api-keys", () => {
+		expect(() =>
+			validateOptions({
+				...base,
+				auth: "better-auth",
+				authMethods: ["password"],
+				addons: ["api-keys"],
+			}),
+		).toThrow(/api-keys add-on needs the authz add-on/);
+		expect(
+			validateOptions({
+				...base,
+				auth: "better-auth",
+				authMethods: ["password"],
+				addons: ["authz", "api-keys"],
+			}).addons,
+		).toEqual(["authz", "api-keys"]);
 	});
 
 	it("brings jobs and the cache with events, which need Postgres with Drizzle", () => {

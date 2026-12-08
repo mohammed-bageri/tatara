@@ -21,7 +21,10 @@ const docs = definePermissions({
 	roleGrants: {
 		member: [["doc", "read", "own"]],
 		admin: [["doc", "read", "org"]],
-		support: [["doc", "read", "team"]],
+		support: [
+			["doc", "read", "team"],
+			["member", "update"],
+		],
 	},
 });
 type Key = PermissionKeysOf<typeof authzPermissions> | PermissionKeysOf<typeof docs>;
@@ -190,6 +193,30 @@ describe("createAuthz", () => {
 			deleted: [],
 			kept: [],
 		});
+	});
+
+	it("passes each change to onAudit after writing its own log", async () => {
+		const store = memoryAuthzStore();
+		const changes: unknown[] = [];
+		const audited = createAuthz<Key>({
+			store,
+			catalog,
+			systemRoles: SYSTEM_ROLES,
+			onAudit: async (change) => {
+				expect(await store.listAudit("default", 10)).toHaveLength(changes.length + 1);
+				changes.push(change);
+			},
+		});
+		await audited.createRole("u1", "default", { key: "editor", name: "Editor", grants: [] });
+		expect(changes).toEqual([
+			expect.objectContaining({
+				orgId: "default",
+				actorId: "u1",
+				targetUserId: null,
+				changeType: "role_created",
+				after: expect.objectContaining({ key: "editor" }),
+			}),
+		]);
 	});
 
 	it("keeps instances separate", async () => {
@@ -373,7 +400,30 @@ describe("authorizationRoutes", () => {
 		).json()) as {
 			data: { changeType: string }[];
 		};
-		expect(audit.data.map((a) => a.changeType)).toEqual(["member_role_assigned", "role_created"]);
+		// the last is the setup's grant of admin to admin-1, made by the system
+		expect(audit.data.map((a) => a.changeType)).toEqual([
+			"member_role_assigned",
+			"role_created",
+			"member_role_assigned",
+		]);
+	});
+
+	it("needs member:assign-roles and member:grant, not member:update, to hand out access", async () => {
+		await authz.syncSystemRoles();
+		const support = { "x-user": "s1", "x-roles": "support", "content-type": "application/json" };
+		const adminRole = await authz.store.findRoleByKey(SYSTEM_ORG_ID, "admin");
+		const assign = await app().request("/authorization/members/s1/roles", {
+			method: "POST",
+			headers: support,
+			body: JSON.stringify({ roleId: adminRole?.id }),
+		});
+		expect(assign.status).toBe(403);
+		const overlay = await app().request("/authorization/members/s1/overlays", {
+			method: "POST",
+			headers: support,
+			body: JSON.stringify({ resource: "doc", action: "publish", effect: "grant" }),
+		});
+		expect(overlay.status).toBe(403);
 	});
 
 	it("rejects a missing body with 400", async () => {
@@ -400,4 +450,43 @@ it("types requirePermission with the app's keys", () => {
 	// @ts-expect-error not a permission in the catalog
 	authz.requirePermission("doc:nope");
 	expectTypeOf(z).not.toBeAny();
+});
+
+describe("scoped credentials (API keys)", () => {
+	it("grants exactly the scopes, scoped actions at org unless named, never roles or meta", async () => {
+		await grantSystemRole("u1", "admin");
+		const key = {
+			...who("api-key:k1"),
+			kind: "service" as const,
+			scopes: ["doc:read:team", "role:read", "x:y"],
+		};
+		expect(await authz.checkPermission(key, "doc:read", "team")).toBe(true);
+		expect(await authz.checkPermission(key, "doc:read", "org")).toBe(false);
+		expect(await authz.checkPermission(key, "role:read")).toBe(false);
+		const plain = { ...key, scopes: ["doc:read", "doc:publish"] };
+		expect(await authz.checkPermission(plain, "doc:read", "org")).toBe(true);
+		expect(await authz.checkPermission(plain, "doc:publish")).toBe(true);
+		// a key named like a user with roles still gets only its scopes
+		const lookalike = { ...who("u1"), scopes: [] };
+		expect(await authz.checkPermission(lookalike, "doc:read")).toBe(false);
+	});
+
+	it("refusedScopes: unknown, meta, excepted and not-held permissions", async () => {
+		await authz.syncSystemRoles();
+		const member = who("u2", [], "default", "member");
+		expect(
+			await authz.refusedScopes(member, [
+				"doc:read:own",
+				"doc:read",
+				"doc:publish",
+				"role:read",
+				"doc:read:bad",
+				"nope:x",
+			]),
+		).toEqual(["doc:read", "doc:publish", "role:read", "doc:read:bad", "nope:x"]);
+		await grantSystemRole("u3", "admin");
+		expect(
+			await authz.refusedScopes(who("u3"), ["doc:read", "doc:publish"], ["doc:publish"]),
+		).toEqual(["doc:publish"]);
+	});
 });

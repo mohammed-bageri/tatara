@@ -1,4 +1,5 @@
 import { spawn } from "node:child_process";
+import { binEntry } from "../project/bin.ts";
 import type { Project } from "../project/config.ts";
 
 export const NODE_FLAGS = ["--env-file-if-exists=.env", "--disable-warning=ExperimentalWarning"];
@@ -20,9 +21,15 @@ export function runAppCli(
 	});
 }
 
+/** Runs an installed package's bin (named like its package) with this Node, so Windows works. */
 export function runBin(project: Project, bin: string, args: string[]): Promise<number> {
+	const entry = binEntry(project.root, bin);
+	if (!entry) {
+		console.error(`${bin} is not installed in ${project.root}`);
+		return Promise.resolve(1);
+	}
 	return new Promise((resolve) => {
-		const child = spawn(`${project.root}/node_modules/.bin/${bin}`, args, {
+		const child = spawn(process.execPath, [entry, ...args], {
 			cwd: project.root,
 			stdio: "inherit",
 		});

@@ -7,6 +7,9 @@ export interface KeycloakClaims extends JWTPayload {
 	name?: string;
 	preferred_username?: string;
 	azp?: string;
+	/** set on client-credentials tokens (`clientId` before Keycloak 25) */
+	client_id?: string;
+	clientId?: string;
 	roles?: string[];
 	realm_access?: { roles?: string[] };
 	resource_access?: Record<string, { roles?: string[] }>;
@@ -28,17 +31,20 @@ export interface KeycloakVerifierOptions {
 	realm: string;
 	/** tokens must carry this audience */
 	audience: string;
+	/** Optional JWKS URL override; when absent, derives from url/realm */
+	jwksUrl?: string;
 }
 
 export function keycloakVerifier(options: KeycloakVerifierOptions): KeycloakVerifier {
 	const issuer = `${options.url.replace(/\/$/, "")}/realms/${options.realm}`;
+	const jwksUrl = options.jwksUrl ?? `${issuer}/protocol/openid-connect/certs`;
 	let keys: JWTVerifyGetKey | undefined;
 	return {
 		issuer,
 		audience: options.audience,
 		async verify(token) {
 			// created on first use, so building the verifier does no work
-			keys ??= createRemoteJWKSet(new URL(`${issuer}/protocol/openid-connect/certs`));
+			keys ??= createRemoteJWKSet(new URL(jwksUrl));
 			const { payload } = await jwtVerify(token, keys, { issuer, audience: options.audience });
 			if (typeof payload.sub !== "string") throw new Error("token has no subject");
 			return payload as KeycloakClaims;
@@ -47,6 +53,17 @@ export function keycloakVerifier(options: KeycloakVerifierOptions): KeycloakVeri
 			keys = source;
 		},
 	};
+}
+
+/**
+ * A client-credentials (service account) token: it names its client in `client_id` (`clientId`
+ * before Keycloak 25) and its user is `service-account-<client>`. `typ` and `azp` are on every
+ * access token, so they never decide this.
+ */
+export function isServiceAccount(claims: KeycloakClaims): boolean {
+	const client = claims.client_id ?? claims.clientId;
+	if (typeof client !== "string" || client === "") return false;
+	return claims.preferred_username?.toLowerCase() === `service-account-${client.toLowerCase()}`;
 }
 
 /** Realm roles, the `roles` claim, and the client roles for `audience`. */

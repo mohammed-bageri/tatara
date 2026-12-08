@@ -1,6 +1,7 @@
 /** @tatara/authz: permission catalog, resolver, guards, role/member services and routes. */
 export {
 	type Authz,
+	type AuthzAuditChange,
 	type AuthzOptions,
 	allows,
 	authzOrganizationHooks,

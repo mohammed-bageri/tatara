@@ -29,6 +29,11 @@ describe("t", () => {
 		expect(i18n.t("en", "hello", "", { name: "Ada" })).toBe("Hello Ada");
 		expect(i18n.t("en", "hello")).toBe("Hello {name}");
 	});
+
+	it("resolves the language first: any case or region", () => {
+		expect(i18n.t("ar-SA", "errors.NOT_FOUND")).toBe("غير موجود");
+		expect(i18n.t("AR", "errors.NOT_FOUND")).toBe("غير موجود");
+	});
 });
 
 describe("detectLanguage", () => {
@@ -44,5 +49,14 @@ describe("detectLanguage", () => {
 		});
 		expect(await res.text()).toBe(expected);
 		expect(res.headers.get("content-language")).toBe(expected);
+	});
+});
+
+describe("pick", () => {
+	it("resolves the language first: any case or region, else the default", () => {
+		const values = { en: "English", ar: "Arabic" };
+		expect(i18n.pick("ar-SA", values)).toBe("Arabic");
+		expect(i18n.pick("AR", values)).toBe("Arabic");
+		expect(i18n.pick("fr-FR", values)).toBe("English");
 	});
 });

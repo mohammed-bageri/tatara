@@ -22,6 +22,7 @@ model Member {
   role           String       @default("member") @db.VarChar(64)
   createdAt      DateTime     @default(now()) @map("created_at")
 
+  @@unique([organizationId, userId])
   @@map("members")
 }
 

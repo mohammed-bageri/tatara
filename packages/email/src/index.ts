@@ -30,10 +30,17 @@ export {
 	type MailgunWebhookResult,
 	mailgunSuppressionReason,
 	mailgunWebhookBody,
+	memoryReplayGuard,
 	type ReplayGuard,
 	verifyMailgunSignature,
 } from "./mailgun-webhook.ts";
 export { memoryEmailQueueStore, memorySuppressionStore } from "./memory.ts";
+export {
+	appendUnsubscribeLink,
+	messageVariables,
+	type QueuedMessage,
+	renderMessage,
+} from "./message.ts";
 export {
 	escapeHtml,
 	hashVariables,
@@ -58,11 +65,13 @@ export {
 	type QueuedContent,
 	type QueueEmailInput,
 	type QueueEmailResult,
+	runEmailQueue,
 	type SentMessageRef,
 } from "./queue.ts";
 export {
 	createSuppressionList,
 	emailHash,
+	replacesSuppression,
 	SUPPRESSION_REASONS,
 	type SuppressedSend,
 	type SuppressionList,

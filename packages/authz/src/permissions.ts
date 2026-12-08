@@ -12,6 +12,8 @@ export const authzPermissions = definePermissions({
 		member: {
 			read: { scoped: false },
 			update: { scoped: false },
+			"assign-roles": { scoped: false },
+			grant: { scoped: false },
 		},
 		audit_log: {
 			read: { scoped: false },
@@ -25,6 +27,8 @@ export const authzPermissions = definePermissions({
 			["role", "delete"],
 			["member", "read"],
 			["member", "update"],
+			["member", "assign-roles"],
+			["member", "grant"],
 			["audit_log", "read"],
 		],
 	},

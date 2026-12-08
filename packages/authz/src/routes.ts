@@ -231,8 +231,8 @@ function build(authz: Authz<any>, options: AuthorizationRoutesOptions) {
 			path: "/members/{userId}/roles",
 			tags,
 			summary: "Assign a role to a member",
-			middleware: [authz.requirePermission("member:update")] as const,
-			security: [{ bearerAuth: ["member:update"] }],
+			middleware: [authz.requirePermission("member:assign-roles")] as const,
+			security: [{ bearerAuth: ["member:assign-roles"] }],
 			request: { params: userParams, body: jsonBody(z.object({ roleId: z.string() }), "Role") },
 			responses: {
 				200: jsonContent(successSchema(z.object({ assigned: z.boolean() })), "Assigned"),
@@ -258,8 +258,8 @@ function build(authz: Authz<any>, options: AuthorizationRoutesOptions) {
 			path: "/members/{userId}/roles/{roleId}",
 			tags,
 			summary: "Revoke a role from a member",
-			middleware: [authz.requirePermission("member:update")] as const,
-			security: [{ bearerAuth: ["member:update"] }],
+			middleware: [authz.requirePermission("member:assign-roles")] as const,
+			security: [{ bearerAuth: ["member:assign-roles"] }],
 			request: { params: userRoleParams },
 			responses: {
 				204: { description: "Revoked" },
@@ -281,8 +281,8 @@ function build(authz: Authz<any>, options: AuthorizationRoutesOptions) {
 			path: "/members/{userId}/overlays",
 			tags,
 			summary: "Grant or deny one permission to a member",
-			middleware: [authz.requirePermission("member:update")] as const,
-			security: [{ bearerAuth: ["member:update"] }],
+			middleware: [authz.requirePermission("member:grant")] as const,
+			security: [{ bearerAuth: ["member:grant"] }],
 			request: { params: userParams, body: jsonBody(overlayInputSchema, "Overlay") },
 			responses: {
 				201: jsonContent(successSchema(z.object({ id: z.string() })), "Created"),
@@ -312,8 +312,8 @@ function build(authz: Authz<any>, options: AuthorizationRoutesOptions) {
 			path: "/members/{userId}/overlays/{overlayId}",
 			tags,
 			summary: "Remove an overlay",
-			middleware: [authz.requirePermission("member:update")] as const,
-			security: [{ bearerAuth: ["member:update"] }],
+			middleware: [authz.requirePermission("member:grant")] as const,
+			security: [{ bearerAuth: ["member:grant"] }],
 			request: { params: userOverlayParams },
 			responses: {
 				204: { description: "Removed" },
@@ -337,13 +337,24 @@ function build(authz: Authz<any>, options: AuthorizationRoutesOptions) {
 			summary: "Recent authorization changes in the org",
 			middleware: [authz.requirePermission("audit_log:read")] as const,
 			security: [{ bearerAuth: ["audit_log:read"] }],
+			request: {
+				query: z.object({
+					limit: z.coerce.number().int().positive().max(500).optional().default(50),
+					before: z.string().optional(),
+				}),
+			},
 			responses: {
 				200: jsonContent(successSchema(z.array(auditEntrySchema)), "Audit log"),
 				...errorResponses(401, 403),
 			},
 		}),
 		async (c) => {
-			const rows = await authz.listAudit(authz.orgOf(currentPrincipal(c)));
+			const { limit, before } = c.req.valid("query");
+			const rows = await authz.listAudit(
+				authz.orgOf(currentPrincipal(c)),
+				limit,
+				before ? JSON.parse(before) : undefined,
+			);
 			return c.json(success(rows.map((r) => ({ ...r, at: r.at.toISOString() }))), 200);
 		},
 	);

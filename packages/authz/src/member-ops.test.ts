@@ -1,5 +1,6 @@
 import { beforeEach, describe, expect, it } from "vitest";
 import {
+	type AuthzStore,
 	authzPermissions,
 	createAuthz,
 	definePermissions,
@@ -56,6 +57,19 @@ beforeEach(async () => {
 	await authz.syncSystemRoles();
 });
 
+/** Records the name of every store method called, in order. */
+function spyCalls(store: AuthzStore): string[] {
+	const calls: string[] = [];
+	for (const [name, fn] of Object.entries(store)) {
+		if (typeof fn !== "function") continue;
+		(store as unknown as Record<string, unknown>)[name] = (...args: unknown[]) => {
+			calls.push(name);
+			return fn.apply(store, args);
+		};
+	}
+	return calls;
+}
+
 async function systemRoleId(key: string): Promise<string> {
 	const role = await authz.store.findRoleByKey(SYSTEM_ORG_ID, key);
 	if (!role) throw new Error(key);
@@ -101,6 +115,15 @@ describe("setMemberRoles", () => {
 			authz.setMemberRoles("actor", "org1", "candidate", [await systemRoleId("admin")]),
 		).rejects.toThrow(/Candidates cannot hold org roles/);
 	});
+
+	it("refuses assigning a single role to a user the app says cannot hold roles", async () => {
+		refused.add("candidate");
+		const admin = await systemRoleId("admin");
+		await expect(authz.assignRole("actor", "org1", "candidate", admin)).rejects.toThrow(
+			/Candidates cannot hold org roles/,
+		);
+		expect(await authz.store.memberRoles("org1", "candidate")).toEqual([]);
+	});
 });
 
 describe("addRolesToMembers", () => {
@@ -125,6 +148,63 @@ describe("addRolesToMembers", () => {
 			"admin",
 			"reader",
 		]);
+	});
+
+	it("reads and writes every member in one step each with the store's batch methods", async () => {
+		const store = memoryAuthzStore();
+		const calls = spyCalls(store);
+		const batch = createAuthz<Key>({ store, catalog, systemRoles: SYSTEM_ROLES });
+		await batch.syncSystemRoles();
+		const admin = (await store.findRoleByKey(SYSTEM_ORG_ID, "admin"))?.id as string;
+		await batch.setMemberRoles("actor", "org1", "has-it", [admin]);
+		calls.length = 0;
+		const users = Array.from({ length: 50 }, (_, i) => `u${i}`);
+		const result = await batch.addRolesToMembers("actor", "org1", [...users, "has-it"], [admin]);
+		expect(result).toEqual({ updated: 51, skipped: [] });
+		const perMember = calls.filter((name) =>
+			["memberRoles", "replaceMemberRoles", "writeAudit", "listOverlays"].includes(name),
+		);
+		expect(perMember).toEqual([]);
+		expect(calls.filter((name) => name === "memberRoleIds")).toHaveLength(1);
+		expect(calls.filter((name) => name === "addMemberRoles")).toHaveLength(1);
+		expect(calls.filter((name) => name === "writeAudits")).toHaveLength(1);
+		expect((await batch.getMember("org1", "u7")).roles.map((r) => r.key)).toEqual(["admin"]);
+		// only the members that changed are audited, as one assignment each
+		const audit = await batch.listAudit("org1", 100);
+		const assigned = audit.filter((a) => a.changeType === "member_role_assigned");
+		expect(assigned).toHaveLength(51);
+		expect(assigned.find((a) => a.targetUserId === "u7")).toMatchObject({
+			before: { roleIds: [] },
+			after: { roleIds: [admin] },
+		});
+	});
+
+	it("goes member by member with a store that has no batch methods", async () => {
+		const { memberRoleIds: _, addMemberRoles: __, writeAudits: ___, ...older } = memoryAuthzStore();
+		const plain = createAuthz<Key>({ store: older, catalog, systemRoles: SYSTEM_ROLES });
+		await plain.syncSystemRoles();
+		const admin = (await older.findRoleByKey(SYSTEM_ORG_ID, "admin"))?.id as string;
+		const result = await plain.addRolesToMembers("actor", "org1", ["u1", "u2"], [admin]);
+		expect(result).toEqual({ updated: 2, skipped: [] });
+		expect((await plain.getMember("org1", "u2")).roles.map((r) => r.key)).toEqual(["admin"]);
+	});
+
+	it("falls back to member by member when the batch write fails, skipping the member that fails", async () => {
+		const store = memoryAuthzStore();
+		store.addMemberRoles = async () => {
+			throw new Error("deadlock");
+		};
+		const replace = store.replaceMemberRoles.bind(store);
+		store.replaceMemberRoles = async (orgId, userId, add, remove, by) => {
+			if (userId === "broken") throw new Error("row locked");
+			return replace(orgId, userId, add, remove, by);
+		};
+		const batch = createAuthz<Key>({ store, catalog, systemRoles: SYSTEM_ROLES });
+		await batch.syncSystemRoles();
+		const admin = (await store.findRoleByKey(SYSTEM_ORG_ID, "admin"))?.id as string;
+		const result = await batch.addRolesToMembers("actor", "org1", ["u1", "broken"], [admin]);
+		expect(result).toEqual({ updated: 1, skipped: [{ userId: "broken", reason: "row locked" }] });
+		expect((await batch.getMember("org1", "u1")).roles.map((r) => r.key)).toEqual(["admin"]);
 	});
 
 	it("fails the whole batch on a role it cannot use, before changing anyone", async () => {
@@ -303,5 +383,18 @@ describe("addOverlay", () => {
 				effect: "grant",
 			}),
 		).rejects.toThrow(/cannot hold/);
+	});
+});
+
+describe("audit without an actor", () => {
+	it("records grants made with no acting user as the system", async () => {
+		const admin = await systemRoleId("admin");
+		await authz.assignRole(null, "org1", "u-cli", admin);
+		const [latest] = await authz.listAudit("org1", 1);
+		expect(latest).toMatchObject({
+			actorId: "system",
+			targetUserId: "u-cli",
+			changeType: "member_role_assigned",
+		});
 	});
 });

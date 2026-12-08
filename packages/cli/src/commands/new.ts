@@ -18,7 +18,7 @@ import type {
 import { cliVersion } from "../paths.ts";
 import { pmCommands } from "../pm.ts";
 import { loadProject, type ProjectConfig } from "../project/config.ts";
-import { hashTrackedFiles } from "../project/hashes.ts";
+import { hashGeneratedFiles } from "../project/hashes.ts";
 import { afterCreate } from "./post-create.ts";
 import { sync } from "./sync.ts";
 
@@ -48,8 +48,12 @@ function normalizeAuthFlags(flags: NewFlags): NewFlags {
 	methods.add("keycloak");
 	return { ...flags, auth: "better-auth", authMethods: [...methods].join(",") };
 }
-const ADDONS = [
+export const ADDONS = [
 	"authz",
+	"api-keys",
+	"entitlements",
+	"audit",
+	"delete-guards",
 	"jobs",
 	"temporal",
 	"events",
@@ -171,6 +175,10 @@ async function prompt(name: string, flags: NewFlags): Promise<AppOptions> {
 	}
 	const labels: Record<Addon, string> = {
 		authz: "Permission system",
+		"api-keys": "API keys (scoped, org-bound; needs authz)",
+		entitlements: "Entitlements (plans, features, limits)",
+		audit: "Audit log",
+		"delete-guards": "Delete guards (modules veto deletes)",
 		jobs: "Jobs + cron (BullMQ)",
 		temporal: "Durable workflows (Temporal)",
 		events: "Domain events (transactional outbox, Postgres + Drizzle)",
@@ -193,8 +201,14 @@ async function prompt(name: string, flags: NewFlags): Promise<AppOptions> {
 						required: false,
 						options: ADDONS.filter(
 							(a) =>
-								!((a === "authz" || a === "admin") && auth === "none") &&
-								!(a === "events" && (orm !== "drizzle" || database !== "postgres")),
+								!(
+									(a === "authz" ||
+										a === "api-keys" ||
+										a === "entitlements" ||
+										a === "audit" ||
+										a === "admin") &&
+									auth === "none"
+								) && !(a === "events" && (orm !== "drizzle" || database !== "postgres")),
 						).map((value) => ({ value, label: labels[value] })),
 					}),
 				);
@@ -228,6 +242,12 @@ function fromFlags(name: string, flags: NewFlags): AppOptions {
 		addons: listOf(flags.addons, ADDONS, "addons"),
 		packageManager: oneOf(flags.pm ?? detectPackageManager(), PMS, "pm"),
 	};
+}
+
+/** `path` as one shell word; double quotes work in POSIX shells, cmd and PowerShell alike. */
+export function shellQuote(path: string): string {
+	if (/^[\w@%+=:,./\\-]+$/.test(path)) return path;
+	return `"${path.replace(/(["$`])/g, "\\$1")}"`;
 }
 
 async function pmVersion(pm: PackageManager): Promise<string | undefined> {
@@ -320,7 +340,7 @@ export async function newApp(dir: string | undefined, rawFlags: NewFlags): Promi
 	}
 
 	const next = [
-		`cd ${target}`,
+		`cd ${shellQuote(target)}`,
 		...(flags.install === false ? [pm.install.join(" ")] : []),
 		`${pm.run} dev`,
 	];
@@ -332,6 +352,6 @@ export async function newApp(dir: string | undefined, rawFlags: NewFlags): Promi
 async function recordGenerated(root: string): Promise<void> {
 	const path = join(root, "tatara.json");
 	const config = JSON.parse(await readFile(path, "utf8")) as ProjectConfig;
-	config.generated = { cli: cliVersion(), files: await hashTrackedFiles(root) };
+	config.generated = { cli: cliVersion(), files: await hashGeneratedFiles(root) };
 	await writeFile(path, `${JSON.stringify(config, null, "\t")}\n`);
 }

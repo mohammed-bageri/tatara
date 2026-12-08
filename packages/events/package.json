@@ -32,17 +32,22 @@
 		"typecheck": "tsc --noEmit"
 	},
 	"peerDependencies": {
-		"@tatara/core": "^0.2.1",
+		"@tatara/core": "^0.2.3",
 		"drizzle-orm": "^0.45.4",
-		"zod": "^4.6.7"
+		"zod": "^4.6.7",
+		"@opentelemetry/api": "^1.10.0"
 	},
 	"devDependencies": {
 		"@tatara/core": "workspace:^",
+		"@tatara/jobs": "workspace:^",
 		"drizzle-orm": "^0.45.4",
 		"zod": "^4.6.7",
 		"pino": "^10.4.0",
 		"pg": "^8.23.1",
-		"@types/pg": "8.23.1"
+		"@types/pg": "8.23.1",
+		"@opentelemetry/api": "^1.10.0",
+		"@opentelemetry/sdk-node": "^0.300.0",
+		"@opentelemetry/sdk-trace": "^3.0.0"
 	},
 	"publishConfig": {
 		"access": "public"
@@ -58,6 +63,9 @@
 	},
 	"peerDependenciesMeta": {
 		"drizzle-orm": {
+			"optional": true
+		},
+		"@opentelemetry/api": {
 			"optional": true
 		}
 	},

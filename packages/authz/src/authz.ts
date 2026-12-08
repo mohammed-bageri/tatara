@@ -1,7 +1,5 @@
-import type { Principal } from "@tatara/auth";
-import type { Cache } from "@tatara/cache";
+import { OrgRequiredError, type Principal } from "@tatara/auth";
 import {
-	AppError,
 	BusinessRuleError,
 	ConflictError,
 	ForbiddenError,
@@ -10,7 +8,11 @@ import {
 } from "@tatara/http";
 import type { Env, MiddlewareHandler } from "hono";
 import { createMiddleware } from "hono/factory";
-import { createPermissionCache, type PermissionCacheOptions } from "./cache.ts";
+import {
+	createPermissionCache,
+	type PermissionCacheOptions,
+	type PermissionSharedCache,
+} from "./cache.ts";
 import { assertGrantValid, type Catalog, InvalidGrantError, META_RESOURCES } from "./catalog.ts";
 import {
 	type AuditChangeType,
@@ -22,6 +24,7 @@ import {
 } from "./constants.ts";
 import {
 	type AuditCursor,
+	type AuditRow,
 	type AuthzStore,
 	type EffectivePermissions,
 	grantKey,
@@ -30,14 +33,13 @@ import {
 	type RoleRow,
 } from "./types.ts";
 
-type Who = Pick<Principal, "userId" | "orgId" | "roles"> & { orgRole?: string | null };
+type Who = Pick<Principal, "userId" | "orgId" | "roles"> & {
+	orgRole?: string | null;
+	scopes?: string[];
+};
 
-/** 400 ORG_REQUIRED: a permission check needs the org the caller acts in. */
-export class OrgRequiredError extends AppError {
-	constructor() {
-		super(400, "ORG_REQUIRED", "Choose an organization (x-org-id header)", undefined, true);
-	}
-}
+// Re-exported for backward compatibility
+export { OrgRequiredError };
 
 export interface SystemRole {
 	readonly key: string;
@@ -64,7 +66,7 @@ export interface AuthzOptions {
 	 * process is seen by all others. Without it, each process has its own cache (multi-replica
 	 * deployments may see up to `cacheTtlMs` of stale permissions after a revocation).
 	 */
-	sharedCache?: Cache;
+	sharedCache?: PermissionSharedCache;
 	/**
 	 * TTL for the local in-memory layer when `sharedCache` is set (default 1 s). Ignored without
 	 * a shared cache.
@@ -89,7 +91,15 @@ export interface AuthzOptions {
 	 * (`heldBy: "members"`) grants the permission; authz has no member list of its own.
 	 */
 	listMembers?: (orgId: string, executor?: unknown) => Promise<string[]>;
+	/**
+	 * After each change is written to authz's own log, e.g. to copy it into the app's audit log
+	 * (`fromAuthzChange` in `@tatara/audit`). A rejection fails the call that made the change.
+	 */
+	onAudit?: (change: AuthzAuditChange) => Promise<void> | void;
 }
+
+/** One authorization change, as `onAudit` receives it. */
+export type AuthzAuditChange = Omit<AuditRow, "id" | "at">;
 
 export interface RoleInput {
 	key: string;
@@ -183,9 +193,12 @@ export function createAuthz<K extends string = string>(options: AuthzOptions) {
 	 */
 	async function effectivePermissions(principal: Who): Promise<EffectivePermissions> {
 		const orgId = orgFor(principal);
+		// a credential limited to scopes (an API key) holds exactly those, never roles or overlays
+		if (principal.scopes)
+			return { grants: scopeGrants(principal.scopes), denies: new Set(), roles: [] };
 		const implied = impliedRoles(principal);
 		const cached = await cache.get(orgId, principal.userId, implied);
-		if (cached) return cached;
+		if (cached.value) return cached.value;
 
 		const [{ roles, grants }, overlays] = await Promise.all([
 			store.roleGrants(orgId, principal.userId, implied),
@@ -199,8 +212,55 @@ export function createAuthz<K extends string = string>(options: AuthzOptions) {
 			else all.push(grant);
 		}
 		const value = { grants: all, denies, roles };
-		await cache.set(orgId, principal.userId, implied, value);
+		// Use the version from the cache check to avoid a race condition where a revoke lands
+		// between the get() and set(), caching pre-revoke permissions under the post-revoke key
+		await cache.set(orgId, principal.userId, implied, value, cached.version);
 		return value;
+	}
+
+	/** "resource:action[:scope]" → grants; unknown and meta permissions grant nothing. */
+	function scopeGrants(scopes: readonly string[]): PermissionGrant[] {
+		const grants: PermissionGrant[] = [];
+		for (const entry of scopes) {
+			const [resource = "", action = "", scope] = entry.split(":");
+			const spec = catalog.resources[resource]?.[action];
+			if (!spec || META_RESOURCES.has(resource)) continue;
+			if (!spec.scoped) grants.push({ resource, action, scope: null });
+			else if (scope === undefined || scope in SCOPE_RANK)
+				grants.push({ resource, action, scope: (scope as Scope | undefined) ?? "org" });
+		}
+		return grants;
+	}
+
+	/**
+	 * The scopes `principal` may not put on an API key: unknown permissions, authorization's own,
+	 * `except` (e.g. managing keys), and any the principal doesn't hold at that scope itself.
+	 */
+	async function refusedScopes(
+		principal: Who,
+		scopes: readonly string[],
+		except: readonly string[] = [],
+	): Promise<string[]> {
+		const refused: string[] = [];
+		for (const entry of scopes) {
+			const [resource = "", action = "", scope, ...rest] = entry.split(":");
+			const spec = catalog.resources[resource]?.[action];
+			const badScope = scope !== undefined && (!spec?.scoped || !(scope in SCOPE_RANK));
+			if (
+				!spec ||
+				rest.length > 0 ||
+				badScope ||
+				META_RESOURCES.has(resource) ||
+				except.includes(`${resource}:${action}`) ||
+				!(await checkPermission(
+					principal,
+					`${resource}:${action}` as K,
+					spec.scoped ? ((scope as Scope | undefined) ?? "org") : undefined,
+				))
+			)
+				refused.push(entry);
+		}
+		return refused;
 	}
 
 	async function checkPermission(principal: Who, permission: K, scope?: Scope): Promise<boolean> {
@@ -284,14 +344,16 @@ export function createAuthz<K extends string = string>(options: AuthzOptions) {
 		before?: unknown;
 		after?: unknown;
 	}): Promise<void> {
-		await store.writeAudit({
+		const change: AuthzAuditChange = {
 			orgId: input.orgId,
 			actorId: input.actorId,
 			targetUserId: input.targetUserId ?? null,
 			changeType: input.changeType,
 			before: input.before,
 			after: input.after,
-		});
+		};
+		await store.writeAudit(change);
+		await options.onAudit?.(change);
 	}
 
 	/** Newest first; pass the last entry of a page as `before` for the next one. */
@@ -373,12 +435,13 @@ export function createAuthz<K extends string = string>(options: AuthzOptions) {
 	async function assignRole(actorId: string | null, orgId: string, userId: string, roleId: string) {
 		const role = await store.findRole(orgId, roleId);
 		if (!role) throw new NotFoundError("Role not found");
+		await refuseUnfitHolder(orgId, userId);
 		const added = await store.assignRole(orgId, userId, roleId, actorId);
 		await cache.invalidateMember(userId, orgId);
-		if (added && actorId) {
+		if (added) {
 			await audit({
 				orgId,
-				actorId,
+				actorId: actorId ?? SYSTEM_ACTOR,
 				targetUserId: userId,
 				changeType: "member_role_assigned",
 				after: { roleId, key: role.key },
@@ -455,15 +518,13 @@ export function createAuthz<K extends string = string>(options: AuthzOptions) {
 			expiresAt: input.expiresAt ?? null,
 		});
 		await cache.invalidateMember(userId, orgId);
-		if (actorId) {
-			await audit({
-				orgId,
-				actorId,
-				targetUserId: userId,
-				changeType: "overlay_granted",
-				after: { id, ...grant, effect: input.effect },
-			});
-		}
+		await audit({
+			orgId,
+			actorId: actorId ?? SYSTEM_ACTOR,
+			targetUserId: userId,
+			changeType: "overlay_granted",
+			after: { id, ...grant, effect: input.effect },
+		});
 		return id;
 	}
 
@@ -519,7 +580,10 @@ export function createAuthz<K extends string = string>(options: AuthzOptions) {
 		return getMember(orgId, userId);
 	}
 
-	/** Adds roles to many members; one that cannot take them is skipped with the reason. */
+	/**
+	 * Adds roles to many members; one that cannot take them is skipped with the reason. With the
+	 * store's batch methods, the members are read and written in one step each.
+	 */
 	async function addRolesToMembers(
 		actorId: string,
 		orgId: string,
@@ -531,15 +595,63 @@ export function createAuthz<K extends string = string>(options: AuthzOptions) {
 		if (roles.length === 0 || userIds.length === 0) return result;
 		// a bad role id fails the whole batch, before anyone changes
 		await rolesInOrg(orgId, roles);
-		for (const userId of new Set(userIds)) {
+		const skip = (userId: string, error: unknown) =>
+			result.skipped.push({ userId, reason: error instanceof Error ? error.message : "unknown" });
+		const one = async (userId: string) => {
 			try {
 				const current = (await store.memberRoles(orgId, userId)).map((r) => r.id);
 				await setMemberRoles(actorId, orgId, userId, [...current, ...roles]);
 				result.updated++;
 			} catch (error) {
-				result.skipped.push({ userId, reason: error instanceof Error ? error.message : "unknown" });
+				skip(userId, error);
+			}
+		};
+		const users = [...new Set(userIds)];
+		if (!store.memberRoleIds || !store.addMemberRoles) {
+			for (const userId of users) await one(userId);
+			return result;
+		}
+
+		const fit: string[] = [];
+		for (const userId of users) {
+			try {
+				await refuseUnfitHolder(orgId, userId);
+				fit.push(userId);
+			} catch (error) {
+				skip(userId, error);
 			}
 		}
+		const held = await store.memberRoleIds(orgId, fit);
+		const changes = fit
+			.map((userId) => {
+				const current = held.get(userId) ?? [];
+				return { userId, current, add: roles.filter((id) => !current.includes(id)) };
+			})
+			.filter((change) => change.add.length > 0);
+		try {
+			await store.addMemberRoles(
+				orgId,
+				changes.map(({ userId, add }) => ({ userId, roleIds: add })),
+				actorId,
+			);
+		} catch {
+			// nothing was written: member by member, so one bad member is skipped with its reason
+			for (const userId of fit) await one(userId);
+			return result;
+		}
+		result.updated += fit.length;
+		for (const { userId } of changes) await cache.invalidateMember(userId, orgId);
+		const entries = changes.map(({ userId, current }) => ({
+			orgId,
+			actorId,
+			targetUserId: userId,
+			changeType: "member_role_assigned" as const,
+			before: { roleIds: current },
+			after: { roleIds: [...new Set([...current, ...roles])] },
+		}));
+		if (store.writeAudits) {
+			if (entries.length > 0) await store.writeAudits(entries);
+		} else for (const entry of entries) await store.writeAudit(entry);
 		return result;
 	}
 
@@ -704,6 +816,7 @@ export function createAuthz<K extends string = string>(options: AuthzOptions) {
 		orgOf: orgFor,
 		effectivePermissions,
 		checkPermission,
+		refusedScopes,
 		resolveScope,
 		requirePermission,
 		validateGrants,
@@ -740,7 +853,7 @@ export type Authz<K extends string = string> = ReturnType<typeof createAuthz<K>>
 export function authzOrganizationHooks(
 	authz: Pick<Authz, "removeMemberAccess" | "grantSystemRole">,
 	options: {
-		/** the built-in role whoever creates an org gets (Sana: "admin"); false gives none */
+		/** the built-in role whoever creates an org gets (e.g. "admin"); false gives none */
 		creatorRole?: string | false;
 	} = {},
 ) {

@@ -1,0 +1,22 @@
+// Who did what in an org. Append-only: only retention (audit:purge) removes rows.
+
+model AuditLog {
+  id         String   @id @db.VarChar(36)
+  orgId      String   @map("org_id") @db.VarChar(255)
+  actorKind  String   @map("actor_kind") @db.VarChar(16)
+  actorId    String?  @map("actor_id") @db.VarChar(255)
+  action     String   @db.VarChar(128)
+  targetKind String?  @map("target_kind") @db.VarChar(64)
+  targetId   String?  @map("target_id") @db.VarChar(255)
+  summary    Json?
+  meta       Json
+  dedupeKey  String?  @map("dedupe_key") @db.VarChar(255)
+  at         DateTime
+
+  @@unique([orgId, dedupeKey])
+  @@index([orgId, at, id])
+  @@index([orgId, actorId, at])
+  @@index([orgId, targetKind, targetId, at])
+  @@index([at])
+  @@map("audit_log")
+}

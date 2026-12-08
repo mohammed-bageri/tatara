@@ -98,7 +98,7 @@ describe("0.7.0 addon-packages codemod", () => {
 		for (const name of ["storage", "email", "i18n", "jobs"])
 			expect(deps(project)[`@tatara/${name}`]).toMatch(/^\^0\./);
 		expect(read(project, "src/core/storage/index.ts")).toContain("s3Storage({ client: s3");
-		expect(read(project, "src/core/email/send.ts")).toContain("createMailer(");
+		expect(read(project, "src/core/email/mailer.ts")).toContain("createMailer(");
 		expect(read(project, "src/core/i18n/index.ts")).toContain("createI18n(");
 		expect(read(project, "src/core/jobs/index.ts")).toContain("lazyRedis(env.REDIS_URL)");
 		expect(read(project, "src/apps/worker/index.ts")).toContain("startWorker(");
@@ -122,7 +122,7 @@ describe("0.7.0 addon-packages codemod", () => {
 		expect(report.removed).toEqual([]);
 		expect(read(project, "src/core/jobs/define.ts")).toBe(OLD["src/core/jobs/define.ts"]);
 		expect(deps(project)["@tatara/jobs"]).toBeUndefined();
-		expect(read(project, "src/core/email/send.ts")).toContain("createMailer(");
+		expect(read(project, "src/core/email/mailer.ts")).toContain("createMailer(");
 	});
 
 	it("leaves a customised add-on alone and moves the others", async () => {
@@ -132,7 +132,7 @@ describe("0.7.0 addon-packages codemod", () => {
 		expect(report.notes.join("\n")).toContain("i18n was not moved");
 		// recorded below 0.7.0, so the next upgrade tries i18n again once it's moved by hand
 		expect(report.blocked).toEqual(["addon-packages"]);
-		expect(read(project, "src/core/email/send.ts")).toContain("createMailer(");
+		expect(read(project, "src/core/email/mailer.ts")).toContain("createMailer(");
 	});
 
 	it("keeps jobs when a module uses withLock, whose arguments changed", async () => {

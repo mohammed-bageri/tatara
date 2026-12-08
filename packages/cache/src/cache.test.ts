@@ -58,6 +58,22 @@ for (const [name, make] of drivers) {
 			expect(await cache.get("missing")).toBeNull();
 		});
 
+		it("reads many keys at once, in order, with null for the absent and expired", async () => {
+			const cache = fresh();
+			await cache.set("a", { n: 1 });
+			await cache.set("b", 2);
+			await cache.set("gone", 3, { ttlMs: 30 });
+			await wait(60);
+			expect(await cache.getMany(["b", "missing", "a", "gone", "b"])).toEqual([
+				2,
+				null,
+				{ n: 1 },
+				null,
+				2,
+			]);
+			expect(await cache.getMany([])).toEqual([]);
+		});
+
 		it("deletes keys one by one and by prefix, leaving the rest", async () => {
 			const cache = fresh();
 			await cache.set(orgKey("o1", "a"), 1);
@@ -96,6 +112,18 @@ for (const [name, make] of drivers) {
 				await Promise.all(Array.from({ length: 20 }, () => cache.increment("race"))),
 			).toHaveLength(20);
 			expect(await cache.get("race")).toBe(20);
+		});
+
+		it("reports the time left before a key expires", async () => {
+			const cache = fresh();
+			await cache.increment("window", { ttlMs: 10_000 });
+			await wait(50);
+			const left = await cache.ttl("window");
+			expect(left).toBeGreaterThan(8_000);
+			expect(left).toBeLessThanOrEqual(9_960);
+			await cache.set("forever", 1);
+			expect(await cache.ttl("forever")).toBeNull();
+			expect(await cache.ttl("missing")).toBeNull();
 		});
 
 		it("wraps a computation, calling it once while cached", async () => {
@@ -144,6 +172,88 @@ for (const [name, make] of drivers) {
 			});
 		});
 
+		it("shares one computation between concurrent wraps of a key", async () => {
+			const cache = fresh();
+			const fn = vi.fn(async () => {
+				await wait(30);
+				return { total: 7 };
+			});
+			const results = await Promise.all([1, 2, 3].map(() => cache.wrap("hot", 60_000, fn)));
+			expect(results).toEqual([{ total: 7 }, { total: 7 }, { total: 7 }]);
+			expect(fn).toHaveBeenCalledTimes(1);
+			const failing = vi.fn(async () => {
+				throw new Error("boom");
+			});
+			await expect(cache.wrap("cold", 60_000, failing)).rejects.toThrow("boom");
+			// a failure isn't kept: the next call computes again
+			await expect(cache.wrap("cold", 60_000, async () => "ok")).resolves.toBe("ok");
+		});
+
+		it("doesn't let a load that an invalidation overtook be joined or stored", async () => {
+			const cache = fresh();
+			for (const invalidate of [
+				() => cache.del("perms"),
+				() => cache.delPrefix("per"),
+				() => cache.set("perms", { role: "viewer" }),
+			]) {
+				await cache.del("perms");
+				let release: () => void = () => {};
+				const stale = cache.wrap(
+					"perms",
+					60_000,
+					() =>
+						new Promise<{ role: string }>((resolve) => {
+							release = () => resolve({ role: "admin" });
+						}),
+				);
+				await wait(10);
+				await invalidate();
+				// asked after the invalidation: computes afresh instead of joining the stale load
+				const fresh = cache.wrap("perms", 60_000, async () => ({ role: "viewer" }));
+				release();
+				expect(await stale).toEqual({ role: "admin" });
+				expect(await fresh).toEqual({ role: "viewer" });
+				expect(await cache.get("perms")).toEqual({ role: "viewer" });
+			}
+		});
+
+		it("gives each joined caller its own copy of the value", async () => {
+			const cache = fresh();
+			const fn = async () => {
+				await wait(20);
+				return { tags: ["a"] };
+			};
+			const [first, second] = await Promise.all([
+				cache.wrap("shared", 60_000, fn),
+				cache.wrap("shared", 60_000, fn),
+			]);
+			first.tags.push("mutated");
+			expect(second).toEqual({ tags: ["a"] });
+		});
+
+		it("aborts the work's signal when a renewal finds the lock taken", async () => {
+			const store = (make as () => CacheStore)();
+			const prefix = randomUUID();
+			const cache = createCache(store, { prefix });
+			let aborted: unknown;
+			const held = cache.lock(
+				"stolen",
+				100,
+				async (signal) => {
+					// the lock expires and another process takes it
+					await store.set(`${prefix}:lock:stolen`, "someone else", 60_000);
+					await new Promise<void>((resolve) => {
+						signal.addEventListener("abort", () => resolve());
+						setTimeout(resolve, 2_000);
+					});
+					aborted = signal.aborted && signal.reason;
+				},
+				{ renew: true },
+			);
+			await held;
+			expect(aborted).toBeInstanceOf(Error);
+		});
+
 		it("extends a key only while it holds the given value", async () => {
 			const store = (make as () => CacheStore)();
 			const key = `ext:${randomUUID()}`;
@@ -154,6 +264,57 @@ for (const [name, make] of drivers) {
 			expect(await store.get(key)).toBe("mine");
 			await store.del([key]);
 			expect(await store.extendIfEquals(key, "mine", 60_000)).toBe(false);
+		});
+
+		it("invalidates every entry under a tag, across caches sharing the store", async () => {
+			const store = (make as () => CacheStore)();
+			const prefix = randomUUID();
+			const a = createCache(store, { prefix });
+			const b = createCache(store, { prefix });
+			await a.set("survey:1", { title: "one" }, { tags: ["org:o1", "survey:1"] });
+			await a.set("survey:2", "two", { tags: ["org:o1"] });
+			await a.set("other", "kept", { tags: ["org:o2"] });
+			await a.set("plain", null);
+			expect(await b.get("survey:1")).toEqual({ title: "one" });
+			await b.invalidateTags(["org:o1"]);
+			expect(await a.get("survey:1")).toBeNull();
+			expect(await a.get("survey:2")).toBeNull();
+			expect(await a.get("other")).toBe("kept");
+			expect(await a.get("plain")).toBeNull();
+			expect(await a.wrap("plain", 60_000, async () => "recomputed")).toBeNull();
+			// set again after the invalidation: filed under the new version
+			await a.set("survey:2", "again", { tags: ["org:o1"] });
+			expect(await b.get("survey:2")).toBe("again");
+			expect(await a.take("survey:2")).toBe("again");
+		});
+
+		it("keeps a wrap result out when its tag is invalidated in another process mid-load", async () => {
+			const store = (make as () => CacheStore)();
+			const prefix = randomUUID();
+			const here = createCache(store, { prefix });
+			const elsewhere = createCache(store, { prefix });
+			let release = () => {};
+			const gate = new Promise<void>((resolve) => {
+				release = resolve;
+			});
+			const loading = here.wrap(
+				"dash",
+				60_000,
+				async () => {
+					await gate;
+					return "before";
+				},
+				{ tags: ["org:o1"] },
+			);
+			await wait(30);
+			await elsewhere.invalidateTags(["org:o1"]);
+			release();
+			expect(await loading).toBe("before");
+			expect(await here.get("dash")).toBeNull();
+			expect(await here.wrap("dash", 60_000, async () => "after", { tags: ["org:o1"] })).toBe(
+				"after",
+			);
+			expect(await elsewhere.get("dash")).toBe("after");
 		});
 
 		it("never frees a lock that expired and was taken by someone else", async () => {
@@ -178,6 +339,39 @@ describe("createCache", () => {
 		expect(onError).toHaveBeenCalledWith(expect.any(Error), "k");
 	});
 
+	it("lets no caller join a wrap whose tag was invalidated while it loaded", async () => {
+		const cache = createCache(memoryStore());
+		let calls = 0;
+		const fn = async () => {
+			const call = ++calls;
+			await wait(20);
+			return call;
+		};
+		const first = cache.wrap("k", 60_000, fn, { tags: ["t"] });
+		await cache.invalidateTags(["t"]);
+		const second = cache.wrap("k", 60_000, fn, { tags: ["t"] });
+		expect([await first, await second]).toEqual([1, 2]);
+		expect(await cache.get("k")).toBe(2);
+		// an unrelated tag leaves a load alone
+		const third = cache.wrap("j", 60_000, fn, { tags: ["t"] });
+		await cache.invalidateTags(["other"]);
+		expect([await third, await cache.wrap("j", 60_000, fn)]).toEqual([3, 3]);
+	});
+
+	it("reads a tagged entry as a miss once its tag's version lapses", async () => {
+		const cache = createCache(memoryStore(), { tagTtlMs: 40 });
+		await cache.set("k", 1, { tags: ["t"] });
+		expect(await cache.get("k")).toBe(1);
+		await wait(80);
+		expect(await cache.get("k")).toBeNull();
+	});
+
+	it("rejects empty tags", async () => {
+		const cache = createCache(memoryStore());
+		await expect(cache.set("k", 1, { tags: [""] })).rejects.toThrow(/tags/);
+		await expect(cache.invalidateTags([""])).rejects.toThrow(/tags/);
+	});
+
 	it("namespaces keys with the prefix", async () => {
 		const store = memoryStore();
 		await createCache(store, { prefix: "app" }).set("k", 1);
@@ -196,5 +390,16 @@ describe("createCache", () => {
 		expect(orgKey("o1")).toBe("org:o1:");
 		expect(orgKey("o10", "x").startsWith(orgKey("o1"))).toBe(false);
 		expect(userKey("u:1", "prefs")).toBe("user:u%3A1:prefs");
+	});
+});
+
+describe("getMany on a store without it", () => {
+	it("falls back to one get per key", async () => {
+		const { getMany: _, ...store } = memoryStore();
+		const get = vi.spyOn(store, "get");
+		const cache = createCache(store, { prefix: "p" });
+		await cache.set("a", 1);
+		expect(await cache.getMany(["a", "b"])).toEqual([1, null]);
+		expect(get.mock.calls.map(([key]) => key)).toEqual(["p:a", "p:b"]);
 	});
 });

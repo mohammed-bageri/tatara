@@ -69,8 +69,13 @@ __PM_EXEC__ tatara add <add-on…>         # add jobs, cache, realtime… to thi
   `decodeCursor(positionSchema, cursor)`, answer `cursorPage(rows, limit, (row) => ({ createdAt, id }))`
   (schema: `cursorPageSchema(item)`).
 - Requests time out after `REQUEST_TIMEOUT_MS` (504); give slow paths their own limit in
-  `src/apps/http.ts` (`timeouts.paths`). Behind proxies, set `TRUSTED_PROXY_HOPS` and read the caller
-  with `clientIp(c, { trustedHops })`.
+  `src/apps/http.ts` (`timeouts.paths`). Behind proxies, set `TRUSTED_PROXY_HOPS` (or
+  `TRUSTED_PROXY_HEADER`, e.g. cf-connecting-ip, together with `ORIGIN_SECRET`) and read the caller with
+  `clientIp(c)` from `@tatara/http`.
+- Secrets in paths (invitation codes, unsubscribe tokens) go in `src/core/http/redact.ts`, which hides
+  them from the request log and traces.
+- `jsonWithEtag(c, data, { version })` (`@tatara/http`) answers GETs with a weak ETag and 304 when
+  `If-None-Match` matches.
 
 ## Configuration and logging
 

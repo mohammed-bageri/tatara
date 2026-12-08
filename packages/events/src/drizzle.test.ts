@@ -1,4 +1,7 @@
 import { randomUUID } from "node:crypto";
+import { createJobs } from "@tatara/jobs";
+import { postgresDriver, type Queryable } from "@tatara/jobs/postgres";
+import { type SQL, sql } from "drizzle-orm";
 import { drizzle } from "drizzle-orm/node-postgres";
 import {
 	bigserial,
@@ -60,7 +63,7 @@ const deliveries = pgTable(
 	(t) => [uniqueIndex("ev_deliveries_pair").on(t.eventId, t.subscriber)],
 );
 
-// tables that predate the package, with Sana's column names
+// tables that predate the package, with an older app's column names
 const legacyEvents = pgTable("legacy_events", {
 	id: uuid("id").primaryKey(),
 	seq: bigserial("seq", { mode: "number" }).notNull(),
@@ -308,6 +311,26 @@ describe.skipIf(!DATABASE_URL)("the Drizzle Postgres store", () => {
 		expect(seen).toEqual([id]);
 	});
 
+	it("renews a running claim only for its holder, keeping it out of the retry sweep", async () => {
+		const store = drizzleEventStore<Executor>(db, { events, deliveries });
+		const { ev } = setup(store);
+		const eventId = await ev.emit(db, noteCreated, { payload: { noteId: "renew" } });
+		const claimedAt = new Date(Date.now() - 10 * 60_000);
+		const holder = randomUUID();
+		const id = await store.claimNewDelivery({
+			eventId,
+			subscriber: "notes.renewed",
+			token: holder,
+			now: claimedAt,
+		});
+		const claim = { id: id as string, token: holder };
+		const stale = { now: new Date(), staleBefore: new Date(Date.now() - 5 * 60_000) };
+		await store.renewDelivery?.({ ...claim, token: randomUUID() }, new Date());
+		expect(await store.dueDeliveries({ ...stale, limit: 100 })).toContain(id);
+		await store.renewDelivery?.(claim, new Date());
+		expect(await store.dueDeliveries({ ...stale, limit: 100 })).not.toContain(id);
+	});
+
 	it("works over tables with other column names", async () => {
 		const store = drizzleEventStore<Executor>(
 			db,
@@ -332,5 +355,74 @@ describe.skipIf(!DATABASE_URL)("the Drizzle Postgres store", () => {
 		expect(() => drizzleEventStore(db, { events: legacyEvents, deliveries })).toThrow(
 			/no "name" column/,
 		);
+	});
+
+	describe("on the Postgres jobs driver", () => {
+		// the generated app's inTransaction: the jobs driver's queries run in a drizzle executor
+		const inTransaction = (executor: Executor): Queryable => ({
+			query(text, values = []) {
+				const parts = text.split(/\$(\d+)/);
+				let query: SQL = sql.raw(parts[0] ?? "");
+				for (let i = 1; i < parts.length; i += 2)
+					query = sql`${query}${values[Number(parts[i]) - 1]}${sql.raw(parts[i + 1] ?? "")}`;
+				return executor.execute(query);
+			},
+		});
+		const jobsFor = async (id: string) =>
+			(
+				await pool.query<{ n: number }>(
+					"select count(*)::int as n from tatara.jobs where data->>'eventId' = $1",
+					[id],
+				)
+			).rows[0]?.n;
+		const publishedAt = async (id: string) =>
+			(await db.select().from(events).where(sql`${events.id} = ${id}`))[0]?.publishedAt ?? null;
+
+		function outboxEvents(store = drizzleEventStore<Executor>(db, { events, deliveries })) {
+			return createEvents({
+				store,
+				transaction: (fn) => db.transaction(fn),
+				events: [noteCreated],
+				subscribers: [],
+				jobs: createJobs({ driver: postgresDriver({ db: pool }) }),
+				jobsExecutor: inTransaction,
+				logger,
+			});
+		}
+
+		it("enqueues the dispatch with the emit, exactly when it commits, leaving the relay nothing", async () => {
+			const ev = outboxEvents();
+			let rolledBack = "";
+			await expect(
+				db.transaction(async (tx) => {
+					rolledBack = await ev.emit(tx, noteCreated, { payload: { noteId: "gone" } });
+					throw new Error("rollback");
+				}),
+			).rejects.toThrow("rollback");
+			expect(await jobsFor(rolledBack)).toBe(0);
+
+			const id = await ev.transaction((tx) =>
+				ev.emit(tx, noteCreated, { payload: { noteId: "n" }, orgId: "o1" }),
+			);
+			expect(await jobsFor(id)).toBe(1);
+			expect(await publishedAt(id)).not.toBeNull();
+			expect(await ev.relay({ ids: [id] })).toBe(0);
+			expect(await jobsFor(id)).toBe(1);
+		});
+
+		it("relays an unpublished event in the relay's transaction, once", async () => {
+			const { insertPublishedEvents: _, ...older } = drizzleEventStore<Executor>(db, {
+				events,
+				deliveries,
+			});
+			const ev = outboxEvents(older);
+			const id = await ev.emit(db, noteCreated, { payload: { noteId: "r" } });
+			expect(await jobsFor(id)).toBe(0);
+			expect(await ev.relay({ ids: [id] })).toBe(1);
+			expect(await jobsFor(id)).toBe(1);
+			expect(await publishedAt(id)).not.toBeNull();
+			expect(await ev.relay({ ids: [id] })).toBe(0);
+			expect(await jobsFor(id)).toBe(1);
+		});
 	});
 });

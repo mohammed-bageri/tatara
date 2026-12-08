@@ -1,4 +1,4 @@
-import { pgTable, text, timestamp } from "drizzle-orm/pg-core";
+import { pgTable, text, timestamp, uniqueIndex } from "drizzle-orm/pg-core";
 import { users } from "#modules/users/db/auth.schema";
 
 export const organizations = pgTable("organizations", {
@@ -10,17 +10,21 @@ export const organizations = pgTable("organizations", {
 	createdAt: timestamp({ withTimezone: true, mode: "date" }).notNull().defaultNow(),
 });
 
-export const members = pgTable("members", {
-	id: text().primaryKey(),
-	organizationId: text()
-		.notNull()
-		.references(() => organizations.id, { onDelete: "cascade" }),
-	userId: text()
-		.notNull()
-		.references(() => users.id, { onDelete: "cascade" }),
-	role: text().notNull().default("member"),
-	createdAt: timestamp({ withTimezone: true, mode: "date" }).notNull().defaultNow(),
-});
+export const members = pgTable(
+	"members",
+	{
+		id: text().primaryKey(),
+		organizationId: text()
+			.notNull()
+			.references(() => organizations.id, { onDelete: "cascade" }),
+		userId: text()
+			.notNull()
+			.references(() => users.id, { onDelete: "cascade" }),
+		role: text().notNull().default("member"),
+		createdAt: timestamp({ withTimezone: true, mode: "date" }).notNull().defaultNow(),
+	},
+	(t) => [uniqueIndex("members_org_user").on(t.organizationId, t.userId)],
+);
 
 export const invitations = pgTable("invitations", {
 	id: text().primaryKey(),
