@@ -9,6 +9,7 @@ import {
 	definitionRenderer,
 	type EmailMessage,
 	type EmailQueueOptions,
+	hashVariables,
 	memoryEmailQueueStore,
 	memorySuppressionStore,
 	messageVariables,
@@ -553,5 +554,55 @@ describe("runEmailQueue", () => {
 		} finally {
 			vi.useRealTimers();
 		}
+	});
+});
+
+describe("a finished job keeps no content", () => {
+	// sign-in codes and reset links travel in the variables: only the hash outlives the send
+	const secret = { name: "Ada", code: "493817" };
+
+	it("once sent, with the send log's hash still that of what was sent", async () => {
+		const { queue, store } = setup();
+		await queue.enqueue(input({ variables: secret }));
+		await queue.process();
+		const [job] = [...store.jobs.values()];
+		expect(job?.status).toBe("sent");
+		expect(job?.variables).toEqual({});
+		expect(store.sendLog[0]?.variablesHash).toBe(hashVariables(secret));
+	});
+
+	it("once it fails for good, but not while it waits for a retry", async () => {
+		const { queue, store, mailer, advance } = setup({ maxAttempts: 2, backoffMs: [1000] });
+		mailer.send.mockRejectedValue(new Error("Mailgun answered 500"));
+		await queue.enqueue(input({ variables: secret }));
+		await queue.process();
+		expect([...store.jobs.values()][0]).toMatchObject({ status: "pending", variables: secret });
+		advance(1000);
+		await queue.process();
+		expect([...store.jobs.values()][0]?.status).toBe("failed");
+		expect([...store.jobs.values()][0]?.variables).toEqual({});
+		expect(store.sendLog[0]?.variablesHash).toBe(hashVariables(secret));
+	});
+
+	it("once its template turns out unknown", async () => {
+		const { queue, store } = setup({ maxAttempts: 1 });
+		await queue.enqueue(input({ templateKey: "missing", variables: secret }));
+		await queue.process();
+		expect([...store.jobs.values()][0]?.status).toBe("failed");
+		expect([...store.jobs.values()][0]?.variables).toEqual({});
+	});
+
+	it("once cancelled: suppressed, dropped or cancelled by key", async () => {
+		const { queue, store, suppressions } = setup();
+		await queue.enqueue(input({ idempotencyKey: "suppressed", variables: secret }));
+		const held = await queue.hold(input({ idempotencyKey: "dropped", variables: secret }));
+		await queue.enqueue(input({ idempotencyKey: "cancelled", variables: secret }));
+		await queue.cancel({ idempotencyKey: "cancelled" });
+		await queue.drop([held.status === "created" ? held.jobId : ""]);
+		await suppressions.suppress({ orgId: "org-1", address: "ada@example.com", reason: "bounced" });
+		await queue.process();
+		const jobs = [...store.jobs.values()];
+		expect(jobs.map((j) => j.status)).toEqual(["cancelled", "cancelled", "cancelled"]);
+		expect(jobs.map((j) => j.variables)).toEqual([{}, {}, {}]);
 	});
 });

@@ -29,6 +29,8 @@ describe("email delivery", () => {
 			{ orgId: "o", idempotencyKey: "news", language: "en" },
 		);
 		expect((await job("code"))?.status).toBe("sent");
+		// the code doesn't stay in the database once it's sent
+		expect((await job("code"))?.variables).toEqual({});
 		expect((await job("news"))?.status).toBe("cancelled");
 	});
 
