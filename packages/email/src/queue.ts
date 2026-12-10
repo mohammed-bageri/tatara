@@ -53,6 +53,7 @@ export type EmailJobPatch = Partial<
 		| "scheduledFor"
 		| "processedAt"
 		| "claimedUntil"
+		| "variables"
 	>
 > & { updatedAt: Date };
 
@@ -206,6 +207,9 @@ const HELD: readonly EmailJobStatus[] = ["held"];
 
 export const DEFAULT_JOB_ID_VARIABLE = "tatara_job_id";
 
+// a finished job's variables (sign-in codes, reset links) are dropped; the send log keeps their hash
+const CLEARED = { variables: {} } as const;
+
 export function createEmailQueue(options: EmailQueueOptions) {
 	const { store, logger } = options;
 	const now = options.now ?? (() => new Date());
@@ -255,6 +259,7 @@ export function createEmailQueue(options: EmailQueueOptions) {
 	async function send(job: EmailJob): Promise<void> {
 		const at = now();
 		const lease = job.claimedUntil ?? undefined;
+		const variablesHash = hashVariables(job.variables);
 		const lost = (status: string) =>
 			logger.warn({ jobId: job.id, status }, "email lease lost: another worker owns the job");
 		// reclaimed after crashing on its last attempt: never sent, it ends here
@@ -262,7 +267,7 @@ export function createEmailQueue(options: EmailQueueOptions) {
 			const lastError = "lease expired: the worker stopped mid-send";
 			const updated = await store.update(
 				job.id,
-				{ status: "failed", lastError, updatedAt: at, claimedUntil: null },
+				{ status: "failed", lastError, updatedAt: at, claimedUntil: null, ...CLEARED },
 				lease,
 			);
 			if (!updated) return lost("failed");
@@ -274,7 +279,7 @@ export function createEmailQueue(options: EmailQueueOptions) {
 				subject: job.subjectOverride || job.templateKey,
 				status: "failed",
 				providerMessageId: null,
-				variablesHash: hashVariables(job.variables),
+				variablesHash,
 				errorMessage: lastError,
 				sentAt: at,
 			});
@@ -295,6 +300,7 @@ export function createEmailQueue(options: EmailQueueOptions) {
 						processedAt: at,
 						updatedAt: at,
 						claimedUntil: null,
+						...CLEARED,
 					},
 					lease,
 				);
@@ -337,7 +343,14 @@ export function createEmailQueue(options: EmailQueueOptions) {
 			if (attempts >= job.maxAttempts) {
 				const updated = await store.update(
 					job.id,
-					{ status: "failed", lastError: message, attempts, updatedAt: at, claimedUntil: null },
+					{
+						status: "failed",
+						lastError: message,
+						attempts,
+						updatedAt: at,
+						claimedUntil: null,
+						...CLEARED,
+					},
 					lease,
 				);
 				if (!updated) {
@@ -352,7 +365,7 @@ export function createEmailQueue(options: EmailQueueOptions) {
 					subject: job.subjectOverride || job.templateKey,
 					status: "failed",
 					providerMessageId: null,
-					variablesHash: hashVariables(job.variables),
+					variablesHash,
 					errorMessage: message,
 					sentAt: at,
 				});
@@ -387,6 +400,7 @@ export function createEmailQueue(options: EmailQueueOptions) {
 					processedAt: at,
 					updatedAt: at,
 					claimedUntil: null,
+					...CLEARED,
 				},
 				lease,
 			);
@@ -403,7 +417,7 @@ export function createEmailQueue(options: EmailQueueOptions) {
 				subject,
 				status: "sent",
 				providerMessageId: sent.id,
-				variablesHash: hashVariables(job.variables),
+				variablesHash,
 				errorMessage: null,
 				sentAt: at,
 			});
@@ -432,7 +446,11 @@ export function createEmailQueue(options: EmailQueueOptions) {
 		/** cancels held emails (kept as the trace); how many */
 		async drop(ids: readonly string[]): Promise<number> {
 			if (!ids.length) return 0;
-			return store.updateWhere({ ids }, HELD, { status: "cancelled", updatedAt: now() });
+			return store.updateWhere({ ids }, HELD, {
+				status: "cancelled",
+				updatedAt: now(),
+				...CLEARED,
+			});
 		},
 		/** deletes held emails, freeing their idempotency keys; how many */
 		async discard(
@@ -445,7 +463,11 @@ export function createEmailQueue(options: EmailQueueOptions) {
 		/** cancels pending or held emails; how many */
 		async cancel(filter: EmailJobFilter): Promise<number> {
 			if ("ids" in filter && !filter.ids.length) return 0;
-			return store.updateWhere(filter, UNSENT, { status: "cancelled", updatedAt: now() });
+			return store.updateWhere(filter, UNSENT, {
+				status: "cancelled",
+				updatedAt: now(),
+				...CLEARED,
+			});
 		},
 		async status(idempotencyKey: string) {
 			const job = await store.findByIdempotencyKey(idempotencyKey);
