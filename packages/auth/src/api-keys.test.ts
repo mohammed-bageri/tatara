@@ -26,9 +26,11 @@ describe("createApiKeys", () => {
 		expect(key).toMatch(/^tk_[a-z2-9]{16}_[\w-]{43}$/);
 		const row = store.rows.get(apiKey.id);
 		expect(row?.hash).toMatch(/^[0-9a-f]{64}$/);
-		expect(JSON.stringify(row)).not.toContain(key.split("_")[2]);
+		// the secret is base64url, so it can hold "_" itself
+		expect(JSON.stringify(row)).not.toContain(key.split("_").slice(2).join("_"));
 		expect((await keys.verify(key))?.id).toBe(apiKey.id);
-		expect(await keys.verify(`${key.slice(0, -1)}A`)).toBeNull();
+		// a different last character: 1 key in 16 already ends in "A"
+		expect(await keys.verify(`${key.slice(0, -1)}${key.endsWith("A") ? "E" : "A"}`)).toBeNull();
 		expect(await keys.verify("tk_nope")).toBeNull();
 	});
 
