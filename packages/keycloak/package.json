@@ -1,7 +1,7 @@
 {
 	"name": "@tatara/keycloak",
 	"version": "0.2.0",
-	"description": "tatara Keycloak: a better-auth plugin that accepts Keycloak access tokens",
+	"description": "tatara Keycloak: better-auth plugins that accept Keycloak access tokens and sign in only Keycloak users",
 	"type": "module",
 	"license": "MIT",
 	"sideEffects": false,
