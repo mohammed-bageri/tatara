@@ -12,14 +12,22 @@ export interface KeycloakSignInOptions {
 
 /**
  * Lets only people with an enabled Keycloak user sign in, however they sign in (e.g. Google),
- * matched by email. Their Keycloak realm roles become the user's `role` on every sign-in, which
+ * matched by verified email. Their Keycloak realm roles become the user's `role` on every sign-in, which
  * is where tatara's session principal reads roles from. Keycloak itself is never shown to the browser.
  */
 export function keycloakSignIn(options: KeycloakSignInOptions) {
 	const { directory, logger } = options;
 	const allowed = options.roles ? new Set(options.roles) : undefined;
 
-	async function roleFor(email: string): Promise<string> {
+	async function roleFor(email: string, emailVerified: unknown): Promise<string> {
+		// an unverified email is only what someone typed; it must never borrow a Keycloak user's roles
+		if (emailVerified !== true) {
+			logger.info("sign-in refused: email not verified");
+			throw new APIError("FORBIDDEN", {
+				message: "The email is not verified",
+				code: "NOT_A_KEYCLOAK_USER",
+			});
+		}
 		const user = await directory.findByEmail(email);
 		if (!user?.enabled) {
 			logger.info({ found: Boolean(user) }, "sign-in refused: no enabled keycloak user");
@@ -42,7 +50,9 @@ export function keycloakSignIn(options: KeycloakSignInOptions) {
 					databaseHooks: {
 						user: {
 							create: {
-								before: async (user) => ({ data: { ...user, role: await roleFor(user.email) } }),
+								before: async (user) => ({
+									data: { ...user, role: await roleFor(user.email, user.emailVerified) },
+								}),
 							},
 						},
 						session: {
@@ -50,7 +60,7 @@ export function keycloakSignIn(options: KeycloakSignInOptions) {
 								before: async (session) => {
 									const user = await ctx.internalAdapter.findUserById(session.userId);
 									if (!user) throw new APIError("FORBIDDEN", { code: "NOT_A_KEYCLOAK_USER" });
-									const role = await roleFor(user.email);
+									const role = await roleFor(user.email, user.emailVerified);
 									if ((user as { role?: string | null }).role !== role)
 										await ctx.internalAdapter.updateUser(user.id, { role });
 									return { data: session };

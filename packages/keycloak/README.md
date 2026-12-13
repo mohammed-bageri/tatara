@@ -22,4 +22,4 @@ betterAuth({
 });
 ```
 
-A sign-in is refused (403, `NOT_A_KEYCLOAK_USER`) when the realm has no enabled user with that email. Otherwise the listed realm roles (all of them when `roles` is absent) are written to the user's `role`, on the first sign-in and every one after, so a role removed in Keycloak is gone at the next sign-in.
+A sign-in is refused (403, `NOT_A_KEYCLOAK_USER`) when the email is not verified or the realm has no enabled user with it. Otherwise the listed realm roles (all of them when `roles` is absent) are written to the user's `role`, on the first sign-in and every one after, so a role removed in Keycloak is gone at the next sign-in. Keycloak is checked at sign-in only, so keep sessions short and not sliding (`session: { expiresIn: 60 * 60 * 12, disableSessionRefresh: true }`): a user disabled in Keycloak then loses access when their session ends.

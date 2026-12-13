@@ -124,10 +124,23 @@ describe("keycloakSignIn", () => {
 		});
 	}
 
-	const signUp = (auth: ReturnType<typeof makeAuth>, email: string) =>
-		auth.api.signUpEmail({ body: { email, password: "password-1234", name: "Someone" } });
-	const signIn = (auth: ReturnType<typeof makeAuth>, email: string) =>
-		auth.api.signInEmail({ body: { email, password: "password-1234" } });
+	// a provider such as Google signs a user in with a verified email
+	async function verifiedUser(auth: ReturnType<typeof makeAuth>, email: string) {
+		const ctx = await auth.$context;
+		return ctx.internalAdapter.createUser(
+			{ email, name: "Someone", emailVerified: true },
+			{ method: "oauth" },
+		);
+	}
+	async function newSession(auth: ReturnType<typeof makeAuth>, userId: string) {
+		const ctx = await auth.$context;
+		return ctx.internalAdapter.createSession(userId);
+	}
+	const signUp = async (auth: ReturnType<typeof makeAuth>, email: string) => {
+		const user = await verifiedUser(auth, email);
+		await newSession(auth, user.id);
+		return user;
+	};
 
 	beforeEach(() => {
 		db = { user: [], session: [], account: [], verification: [] };
@@ -162,18 +175,28 @@ describe("keycloakSignIn", () => {
 
 	it("refreshes the roles on every sign-in", async () => {
 		const auth = makeAuth();
-		await signUp(auth, "alice@ejari.sa");
+		const user = await signUp(auth, "alice@ejari.sa");
 		const alice = people["alice@ejari.sa"] as KeycloakUser;
 		people["alice@ejari.sa"] = { ...alice, roles: ["reviews-approver"] };
-		await signIn(auth, "alice@ejari.sa");
+		await newSession(auth, user.id);
 		expect(db.user[0]?.role).toBe("reviews-approver");
 	});
 
 	it("refuses a sign-in once the Keycloak user is disabled", async () => {
 		const auth = makeAuth();
-		await signUp(auth, "alice@ejari.sa");
+		const user = await signUp(auth, "alice@ejari.sa");
 		const alice = people["alice@ejari.sa"] as KeycloakUser;
 		people["alice@ejari.sa"] = { ...alice, enabled: false };
-		await expect(signIn(auth, "alice@ejari.sa")).rejects.toMatchObject({ status: "FORBIDDEN" });
+		await expect(newSession(auth, user.id)).rejects.toMatchObject({ status: "FORBIDDEN" });
+	});
+
+	it("refuses an email nobody verified, even when Keycloak has that user", async () => {
+		const auth = makeAuth();
+		await expect(
+			auth.api.signUpEmail({
+				body: { email: "alice@ejari.sa", password: "password-1234", name: "Not Alice" },
+			}),
+		).rejects.toMatchObject({ status: "FORBIDDEN" });
+		expect(db.user).toHaveLength(0);
 	});
 });
