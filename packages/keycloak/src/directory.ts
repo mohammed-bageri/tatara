@@ -55,9 +55,16 @@ export function keycloakDirectory(options: KeycloakDirectoryOptions): KeycloakDi
 	}
 
 	async function get<T>(step: string, path: string): Promise<T> {
-		const res = await fetchFn(`${base}/admin/realms/${realm}${path}`, {
-			headers: { authorization: `Bearer ${await adminToken()}` },
-		});
+		const call = async () =>
+			fetchFn(`${base}/admin/realms/${realm}${path}`, {
+				headers: { authorization: `Bearer ${await adminToken()}` },
+			});
+		let res = await call();
+		if (res.status === 401) {
+			// Keycloak restarted, or the session behind the cached token ended: get a new one once
+			token = undefined;
+			res = await call();
+		}
 		if (!res.ok) throw new KeycloakDirectoryError(step, res.status);
 		return (await res.json()) as T;
 	}

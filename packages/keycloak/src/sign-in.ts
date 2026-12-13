@@ -28,7 +28,17 @@ export function keycloakSignIn(options: KeycloakSignInOptions) {
 				code: "NOT_A_KEYCLOAK_USER",
 			});
 		}
-		const user = await directory.findByEmail(email);
+		let user: Awaited<ReturnType<KeycloakDirectory["findByEmail"]>>;
+		try {
+			user = await directory.findByEmail(email);
+		} catch (error) {
+			// an APIError, so the OAuth callback sends the browser to its error page instead of a 500
+			logger.error({ err: error }, "sign-in refused: keycloak lookup failed");
+			throw new APIError("SERVICE_UNAVAILABLE", {
+				message: "Keycloak could not be reached",
+				code: "KEYCLOAK_UNAVAILABLE",
+			});
+		}
 		if (!user?.enabled) {
 			logger.info({ found: Boolean(user) }, "sign-in refused: no enabled keycloak user");
 			throw new APIError("FORBIDDEN", {

@@ -77,6 +77,20 @@ describe("keycloakDirectory", () => {
 		expect(calls[1]?.auth).toBe("Bearer admin-token");
 	});
 
+	it("gets a new admin token once when Keycloak rejects the cached one", async () => {
+		let issued = 0;
+		const { directory, calls } = directoryWith({
+			"/realms/ejari/protocol/openid-connect/token": () =>
+				Response.json({ access_token: `token-${++issued}`, expires_in: 300 }),
+			"/admin/realms/ejari/users": () =>
+				calls.at(-1)?.auth === "Bearer token-1"
+					? new Response("expired", { status: 401 })
+					: Response.json([]),
+		});
+		expect(await directory.findByEmail("a@ejari.sa")).toBeNull();
+		expect(issued).toBe(2);
+	});
+
 	it("reuses the admin token until it expires", async () => {
 		const { directory, calls } = directoryWith({
 			"/admin/realms/ejari/users": () => Response.json([]),
@@ -108,8 +122,12 @@ describe("keycloakDirectory", () => {
 
 describe("keycloakSignIn", () => {
 	let people: Record<string, KeycloakUser>;
+	let lookupFails = false;
 	const directory: KeycloakDirectory = {
-		findByEmail: async (email) => people[email.trim().toLowerCase()] ?? null,
+		findByEmail: async (email) => {
+			if (lookupFails) throw new KeycloakDirectoryError("user search", 503);
+			return people[email.trim().toLowerCase()] ?? null;
+		},
 	};
 
 	type Row = Record<string, unknown>;
@@ -144,6 +162,7 @@ describe("keycloakSignIn", () => {
 
 	beforeEach(() => {
 		db = { user: [], session: [], account: [], verification: [] };
+		lookupFails = false;
 		people = {
 			"alice@ejari.sa": {
 				id: "kc-1",
@@ -188,6 +207,16 @@ describe("keycloakSignIn", () => {
 		const alice = people["alice@ejari.sa"] as KeycloakUser;
 		people["alice@ejari.sa"] = { ...alice, enabled: false };
 		await expect(newSession(auth, user.id)).rejects.toMatchObject({ status: "FORBIDDEN" });
+	});
+
+	it("refuses with KEYCLOAK_UNAVAILABLE, not a crash, when Keycloak can't be asked", async () => {
+		const auth = makeAuth();
+		const user = await signUp(auth, "alice@ejari.sa");
+		lookupFails = true;
+		await expect(newSession(auth, user.id)).rejects.toMatchObject({
+			status: "SERVICE_UNAVAILABLE",
+			body: { code: "KEYCLOAK_UNAVAILABLE" },
+		});
 	});
 
 	it("refuses an email nobody verified, even when Keycloak has that user", async () => {
