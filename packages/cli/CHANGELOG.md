@@ -1,5 +1,11 @@
 # @tatara/cli
 
+## 0.26.3
+
+### Patch Changes
+
+- 7a3ff2d: `tatara add` / `tatara upgrade` edit pnpm-workspace.yaml's `allowBuilds` with a YAML parser: comments, values and entries the app set to false are kept in every form of the map.
+
 ## 0.26.2
 
 ### Patch Changes
