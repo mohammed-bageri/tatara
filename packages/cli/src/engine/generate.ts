@@ -143,9 +143,13 @@ ${checks.join("\n")}
 
 export function envModule(vars: EnvVar[]): string {
 	const fields = vars.map((v) => `\t\t${v.key}: ${v.schema},`).join("\n");
-	return `import { createEnv } from "@t3-oss/env-core";
+	return `import { existsSync } from "node:fs";
+import { createEnv } from "@t3-oss/env-core";
 import { createLocalDefault } from "@tatara/core";
 import { z } from "zod";
+
+// tools such as \`npx hono\` start without --env-file; scripts, tests and production set NODE_ENV first
+if (!process.env.NODE_ENV && existsSync(".env")) process.loadEnvFile(".env");
 
 /** A default for local development; production must set the value explicitly. */
 const localDefault = createLocalDefault(process.env.NODE_ENV === "production");

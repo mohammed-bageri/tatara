@@ -1,6 +1,10 @@
+import { execFileSync } from "node:child_process";
+import { mkdtempSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 import type { Addon, AppOptions, AuthMethod } from "../features/types.ts";
-import { isFrameworkTest, renderApp } from "./generate.ts";
+import { envModule, isFrameworkTest, renderApp } from "./generate.ts";
 import { validateOptions } from "./resolve.ts";
 import { hasSlots } from "./slots.ts";
 
@@ -316,4 +320,43 @@ describe("renderApp", () => {
 			);
 		},
 	);
+});
+
+describe("generated env.ts loads .env for tools run without --env-file", () => {
+	const source = envModule([]);
+	const loader = source
+		.split("\n")
+		.filter((line) => line.includes('from "node:fs"') || line.includes("process.loadEnvFile"));
+
+	it("loads .env before anything reads NODE_ENV", () => {
+		expect(loader).toHaveLength(2);
+		expect(source.indexOf("process.loadEnvFile")).toBeLessThan(
+			source.indexOf("createLocalDefault("),
+		);
+	});
+
+	const probe = (env: Record<string, string>, dotenv?: string) => {
+		const dir = mkdtempSync(join(tmpdir(), "tatara-env-"));
+		if (dotenv !== undefined) writeFileSync(join(dir, ".env"), dotenv);
+		writeFileSync(
+			join(dir, "probe.mjs"),
+			`${loader.join("\n")}\nconsole.log(JSON.stringify(process.env.X ?? null));\n`,
+		);
+		const { NODE_ENV: _drop, X: _x, ...rest } = process.env;
+		return execFileSync(process.execPath, ["probe.mjs"], {
+			cwd: dir,
+			env: { ...rest, ...env },
+			encoding: "utf8",
+		}).trim();
+	};
+
+	it("reads .env when NODE_ENV is unset", () => {
+		expect(probe({}, "NODE_ENV=development\nX=1\n")).toBe('"1"');
+	});
+	it("leaves .env alone once NODE_ENV is set (scripts, tests, production)", () => {
+		expect(probe({ NODE_ENV: "test" }, "X=1\n")).toBe("null");
+	});
+	it("does nothing without a .env", () => {
+		expect(probe({})).toBe("null");
+	});
 });
