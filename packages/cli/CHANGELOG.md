@@ -1,5 +1,11 @@
 # @tatara/cli
 
+## 0.26.2
+
+### Patch Changes
+
+- 97fbac9: `tatara add` / `tatara upgrade` match single-quoted `allowBuilds` entries and leave a pnpm-workspace.yaml `allowBuilds` they cannot rewrite safely unchanged, instead of writing a duplicate key.
+
 ## 0.26.1
 
 ### Patch Changes
