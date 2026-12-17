@@ -2,6 +2,9 @@
 
 Read this before changing code. It applies to people and coding agents alike.
 
+This is a Hono app (`@hono/zod-openapi`); Hono's docs apply. tatara adds the layout, generators and
+packages described below.
+
 ## Definition of done
 
 - A change is done when `__PM_RUN__ verify` exits 0 (lint + layout + typecheck + tests + build).
@@ -64,7 +67,8 @@ __PM_EXEC__ tatara add <add-on…>         # add jobs, cache, realtime… to thi
   `{ success: false, error, code, details }`. Give a case its own code when the client acts on it:
   `new NotFoundError("Job not found", { code: "JOB_NOT_FOUND" })` (translated as `errors.JOB_NOT_FOUND`).
 - Route files are `routes/<name>.routes.ts` and default-export `defineRoutes({ app, basePath, router })`; `app` and `basePath` are string literals, one basePath per file.
-  They are found automatically; there is no central list to edit.
+  They are found automatically; `tatara sync` writes the `app.route(...)` calls into
+  `src/generated/routes.ts`, so there is no central list to edit.
 - Long or live lists page by cursor: `cursorQuerySchema` for the query, fetch `limit + 1` rows after
   `decodeCursor(positionSchema, cursor)`, answer `cursorPage(rows, limit, (row) => ({ createdAt, id }))`
   (schema: `cursorPageSchema(item)`).
@@ -76,6 +80,24 @@ __PM_EXEC__ tatara add <add-on…>         # add jobs, cache, realtime… to thi
   them from the request log and traces.
 - `jsonWithEtag(c, data, { version })` (`@tatara/http`) answers GETs with a weak ETag and 304 when
   `If-None-Match` matches.
+
+## Hono CLI
+
+Run `__PM_EXEC__ hono --help` first. Check your work with Hono CLI instead of starting a dev server:
+it loads the app directly and prints JSON. Pass the app's file to every command:
+
+```
+__PM_EXEC__ hono routes src/apps/api/app.ts
+__PM_EXEC__ hono request /health src/apps/api/app.ts
+__PM_EXEC__ hono batch - src/apps/api/app.ts     # JSONL steps with "expect"; cookies carry over
+```
+
+- Run `__PM_EXEC__ tatara sync` first if `src/generated/` is missing. Routes that use the database
+  or Redis need the services up (`__PM_RUN__ dev`).
+- Before and after a change: `hono snapshot src/apps/api/app.ts > before.jsonl`, change the code,
+  then `hono batch before.jsonl src/apps/api/app.ts`. `hono diff` does not work here, since
+  `src/generated/` is not committed.
+- `hono routes` lists routes and middleware; `tatara routes` shows who can call each one.
 
 ## Configuration and logging
 

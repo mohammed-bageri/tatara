@@ -236,6 +236,30 @@ describe("renderApp", () => {
 		expect([...files.keys()].sort()).toMatchSnapshot();
 	});
 
+	it("sets every HTTP app up for Hono CLI", async () => {
+		const files = await renderApp(
+			validateOptions({
+				name: "app",
+				orm: "drizzle",
+				database: "postgres",
+				auth: "better-auth",
+				authMethods: ["password"],
+				addons: ["entitlements", "cache", "admin"],
+				packageManager: "pnpm",
+			}),
+		);
+		expect(files.get("src/apps/api/app.ts")).toMatch(/\nexport default app;\n$/);
+		expect(files.get("src/apps/admin/app.ts")).toMatch(/\nexport default app;\n$/);
+		const pkg = JSON.parse(files.get("package.json") ?? "{}") as {
+			devDependencies: Record<string, string>;
+		};
+		expect(pkg.devDependencies["@hono/cli"]).toBeDefined();
+		const agents = files.get("AGENTS.md") ?? "";
+		expect(agents).toContain("This is a Hono app");
+		expect(agents).toContain("## Hono CLI");
+		expect(agents).toContain("pnpm hono request /health src/apps/api/app.ts");
+	});
+
 	it("only includes compose services the options need", async () => {
 		const files = await renderApp(
 			validateOptions({

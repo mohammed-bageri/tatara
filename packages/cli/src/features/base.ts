@@ -24,6 +24,7 @@ export const base: Feature = {
 		"tsdown",
 		"@biomejs/biome",
 		"pino-pretty",
+		"@hono/cli",
 	],
 	scripts: {
 		dev: "tatara dev",
