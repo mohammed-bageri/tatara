@@ -204,9 +204,33 @@ describe("withAllowedBuilds", () => {
 		expect(next.match(/esbuild/g)).toHaveLength(1);
 		expect(next.match(/^allowBuilds:/gm)).toHaveLength(1);
 	});
-	it("leaves an allowBuilds map it cannot rewrite safely as it is", () => {
-		for (const current of ['allowBuilds: { "a,b": true }\n', "allowBuilds: { a: { b: true } }\n"]) {
-			expect(withAllowedBuilds(current, wanted)).toBe(current);
+	it("adds to maps with quoted commas, nested values, several lines or none", () => {
+		for (const current of [
+			'allowBuilds: { "a,b": true }\n',
+			"allowBuilds: { a: { b: true } }\n",
+			"allowBuilds: {\n  a: true\n}\n",
+			"allowBuilds: {}\n",
+		]) {
+			const next = withAllowedBuilds(current, wanted);
+			expect(next.match(/^allowBuilds:/gm)).toHaveLength(1);
+			expect(next.match(/esbuild/g)).toHaveLength(1);
+			expect(next).toMatch(/"esbuild": true/);
 		}
+	});
+	it("keeps values, comments and a false entry the app chose", () => {
+		const current = 'allowBuilds: # ours\n  a: "$&"\n\n  # decided\n  esbuild: false # no\n';
+		expect(withAllowedBuilds(current, wanted)).toBe(current);
+		const flow = withAllowedBuilds('allowBuilds: { a: "$&" } # keep\n', wanted);
+		expect(flow).toContain('a: "$&"');
+		expect(flow).toContain("# keep");
+		expect(flow).toMatch(/"esbuild": true/);
+	});
+	it("allows a build left on pnpm's placeholder", () => {
+		const next = withAllowedBuilds(
+			'allowBuilds: { esbuild: "set this to true or false" }\n',
+			wanted,
+		);
+		expect(next).toMatch(/esbuild"?: true/);
+		expect(next.match(/esbuild/g)).toHaveLength(1);
 	});
 });

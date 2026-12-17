@@ -1,6 +1,7 @@
 import { existsSync } from "node:fs";
 import { mkdir, readFile, writeFile } from "node:fs/promises";
 import { dirname, join } from "node:path";
+import { isMap, isScalar, parseDocument, type Scalar, type YAMLMap } from "yaml";
 import { devEnvFromExample, renderApp } from "../engine/generate.ts";
 import { OptionsError, validateOptions } from "../engine/resolve.ts";
 import { FEATURES } from "../features/index.ts";
@@ -87,46 +88,34 @@ function withMissingPackages(current: string, rendered: string): string {
  */
 export function withAllowedBuilds(current: string, rendered: string): string {
 	const wanted = [...rendered.matchAll(/^ {2}"?([^":\s]+)"?: true$/gm)].map((m) => m[1] as string);
-	// a one-line `allowBuilds: { ... }` map becomes a block, so new entries go under one key
-	const flow = /^allowBuilds:\s*\{([^}\n]*)\}[ \t]*(#.*)?$/m.exec(current);
-	const entries = (flow?.[1] ?? "")
-		.split(",")
-		.map((e) => e.trim())
-		.filter(Boolean);
-	// a form this can't rewrite safely (nested maps, quoted commas, multi-line flow) is left alone
-	if (
-		flow &&
-		!entries.every((e) => /^(?:"[^"]*"|'[^']*'|[^\s:'"{}[\]]+)\s*:\s*[^\s{}[\]]+$/.test(e))
-	)
-		return current;
-	const lines = (
-		flow
-			? current.replace(flow[0], ["allowBuilds:", ...entries.map((e) => `  ${e}`)].join("\n"))
-			: current
-	).split("\n");
-	const isHeader = (line: string) => /^allowBuilds:\s*(#.*)?$/.test(line);
-	if (lines.some((line) => line.startsWith("allowBuilds:") && !isHeader(line))) return current;
-	let header = lines.findIndex(isHeader);
-	if (header < 0) {
-		lines.splice(lines.length - (lines.at(-1) === "" ? 1 : 0), 0, "allowBuilds:");
-		header = lines.findIndex(isHeader);
+	const doc = parseDocument(current);
+	// pnpm cannot read a broken file either, and rewriting it could lose what the app meant
+	if (doc.errors.length > 0) return current;
+	let builds = doc.get("allowBuilds", true);
+	if (!isMap(builds)) {
+		if (builds !== undefined && !(isScalar(builds) && builds.value === null)) return current;
+		builds = doc.createNode({}) as YAMLMap;
+		doc.set("allowBuilds", builds);
 	}
-	let end = header + 1;
-	while (end < lines.length && /^\s+\S/.test(lines[end] ?? "")) end++;
+	const map = builds as YAMLMap;
+	let changed = false;
 	for (const name of wanted) {
-		const at = lines.slice(header + 1, end).findIndex((line) => {
-			const key = /^\s*(?:"([^"]*)"|'([^']*)'|([^\s:]+))\s*:/.exec(line);
-			return (key?.[1] ?? key?.[2] ?? key?.[3]) === name;
-		});
-		if (at < 0) {
-			lines.splice(header + 1, 0, `  "${name}": true`);
-			end++;
-		} else if (!/:\s*(true|false)\s*$/.test(lines[header + 1 + at] ?? "")) {
-			// pnpm's "set this to true or false" placeholder: the add-on needs it
-			lines[header + 1 + at] = `  "${name}": true`;
-		}
+		const value = map.get(name);
+		if (value === true || value === false) continue;
+		const key = doc.createNode(name) as Scalar;
+		key.type = "QUOTE_DOUBLE";
+		// a placeholder is replaced where it stands; a missing entry is added
+		const pair = map.items.find((p) => isScalar(p.key) && p.key.value === name);
+		if (pair) {
+			pair.key = key;
+			pair.value = doc.createNode(true);
+		} else map.set(key, true);
+		changed = true;
 	}
-	return lines.join("\n");
+	if (!changed) return current;
+	// new entries go in block style under one key, like a generated pnpm-workspace.yaml
+	map.flow = false;
+	return doc.toString({ lineWidth: 0 });
 }
 
 /**
