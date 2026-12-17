@@ -38,13 +38,15 @@
 	"peerDependencies": {
 		"zod": "^4.6.7",
 		"pino": "^10.4.0",
-		"sanitize-html": "^2.18.1"
+		"sanitize-html": "^2.18.1",
+		"pino-pretty": "^13.2.0"
 	},
 	"devDependencies": {
 		"zod": "^4.6.7",
 		"pino": "^10.4.0",
 		"sanitize-html": "^2.18.1",
-		"@types/sanitize-html": "^2.16.2"
+		"@types/sanitize-html": "^2.16.2",
+		"pino-pretty": "^13.2.0"
 	},
 	"publishConfig": {
 		"access": "public"
@@ -60,6 +62,9 @@
 	},
 	"peerDependenciesMeta": {
 		"sanitize-html": {
+			"optional": true
+		},
+		"pino-pretty": {
 			"optional": true
 		}
 	}

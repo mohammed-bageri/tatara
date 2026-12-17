@@ -1,7 +1,10 @@
 import { pino } from "pino";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import { z } from "zod";
-import { createLocalDefault, levelToSeverity, loggerOptions } from "./index.ts";
+import { createLocalDefault, levelToSeverity, loggerDestination, loggerOptions } from "./index.ts";
+
+const pretty = vi.hoisted(() => vi.fn((options: unknown) => ({ options })));
+vi.mock("pino-pretty", () => ({ default: pretty }));
 
 describe("createLocalDefault", () => {
 	it("applies the local default outside production", () => {
@@ -48,9 +51,30 @@ describe("loggerOptions", () => {
 			target: "pino-pretty",
 		});
 	});
+	it("drops the worker transport in development with prettyStream", () => {
+		expect(
+			loggerOptions({ env: "development", level: "info", service: "svc", prettyStream: true })
+				.transport,
+		).toBeUndefined();
+	});
 	it("is plain in test", () => {
 		expect(
 			loggerOptions({ env: "test", level: "silent", service: "svc" }).transport,
 		).toBeUndefined();
+	});
+});
+
+describe("loggerDestination", () => {
+	it("pretty-prints development logs to stderr in-process", async () => {
+		pretty.mockClear();
+		expect(await loggerDestination("development")).toEqual({
+			options: { colorize: true, ignore: "pid,hostname,service", destination: 2 },
+		});
+	});
+	it("never loads pino-pretty outside development", async () => {
+		pretty.mockClear();
+		expect(await loggerDestination("production")).toBeUndefined();
+		expect(await loggerDestination("test")).toBeUndefined();
+		expect(pretty).not.toHaveBeenCalled();
 	});
 });
