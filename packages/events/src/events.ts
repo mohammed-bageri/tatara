@@ -6,7 +6,6 @@ import {
 	defineEvent,
 	type EmitInput,
 	type EventDefinition,
-	type EventNameValidator,
 	type EventRecord,
 	type Subscriber,
 	SYSTEM_ACTOR,

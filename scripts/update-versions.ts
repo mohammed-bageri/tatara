@@ -8,7 +8,7 @@ import { resolve } from "node:path";
 
 const FILE = resolve(import.meta.dirname, "../packages/cli/templates/versions.json");
 /** keep these on the runtime's major line */
-const MAJOR_PINS: Record<string, number> = { "@types/node": 24, "@google-cloud/storage": 7 };
+const MAJOR_PINS: Record<string, number> = { "@types/node": 24 };
 
 function view(spec: string, field: string): unknown {
 	return JSON.parse(execFileSync("npm", ["view", spec, field, "--json"], { encoding: "utf8" }));
@@ -22,9 +22,19 @@ const compare = (a: string, b: string) => {
 	return 0;
 };
 
-/** Highest stable version; `latest` is not trusted because some packages tag prereleases. */
+/** pnpm 11's default minimumReleaseAge: newer releases fail `pnpm install` */
+const RELEASE_AGE_MS = 24 * 60 * 60 * 1000;
+
+/**
+ * Highest stable version out of pnpm's release cooldown; `latest` is not trusted because some
+ * packages tag prereleases.
+ */
 function latestStable(pkg: string): string {
-	const versions = (view(pkg, "versions") as string[]).filter(isStable);
+	const published = view(pkg, "time") as Record<string, string>;
+	const cutoff = Date.now() - RELEASE_AGE_MS;
+	const versions = (view(pkg, "versions") as string[]).filter(
+		(v) => isStable(v) && Date.parse(published[v] ?? "") <= cutoff,
+	);
 	const pin = MAJOR_PINS[pkg];
 	const candidates = pin ? versions.filter((v) => v.startsWith(`${pin}.`)) : versions;
 	const best = candidates.sort(compare).at(-1);
@@ -34,7 +44,9 @@ function latestStable(pkg: string): string {
 
 const current = JSON.parse(readFileSync(FILE, "utf8")) as Record<string, string>;
 const next: Record<string, string> = {};
-for (const pkg of Object.keys(current)) next[pkg] = latestStable(pkg);
+// @tatara/* versions come from the workspace (scripts/sync-versions.ts), not npm
+for (const pkg of Object.keys(current))
+	next[pkg] = pkg.startsWith("@tatara/") ? (current[pkg] as string) : latestStable(pkg);
 
 // Prisma packages move together; the MySQL driver must match the adapter's own pin.
 for (const pkg of ["@prisma/client", "@prisma/adapter-pg", "@prisma/adapter-mariadb"]) {

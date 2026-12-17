@@ -11,10 +11,7 @@ export interface FileConstraints {
 }
 
 export type FileValidationErrorCode =
-	| "INVALID_EXTENSION"
-	| "INVALID_MIME_TYPE"
-	| "FILE_TOO_LARGE"
-	| "FILE_TOO_SMALL";
+	"INVALID_EXTENSION" | "INVALID_MIME_TYPE" | "FILE_TOO_LARGE" | "FILE_TOO_SMALL";
 
 export interface ValidationResult {
 	valid: boolean;

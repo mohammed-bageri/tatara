@@ -52,7 +52,7 @@
 		"socket.io-client": "^4.8.4",
 		"@socket.io/redis-adapter": "^8.3.0",
 		"@socket.io/redis-emitter": "^5.1.0",
-		"ioredis": "^6.0.0",
+		"ioredis": "^6.2.0",
 		"zod": "^4.6.7",
 		"pino": "^10.4.0"
 	},

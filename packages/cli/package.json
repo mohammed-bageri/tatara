@@ -28,7 +28,7 @@
 		"yaml": "2.9.1"
 	},
 	"devDependencies": {
-		"tsdown": "0.23.1"
+		"tsdown": "0.23.10"
 	},
 	"publishConfig": {
 		"access": "public"

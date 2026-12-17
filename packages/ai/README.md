@@ -14,7 +14,7 @@ import { createAI } from "@tatara/ai";
 
 export const ai = createAI({
 	providers: {
-		gemini: { apiKey: env.GEMINI_API_KEY }, // model, embeddingModel, embeddingDimensions, thinkingBudget, client
+		gemini: { apiKey: env.GEMINI_API_KEY }, // model, embeddingModel, embeddingDimensions, thinkingBudget, apiVersion, client
 		openai: { apiKey: env.OPENAI_API_KEY }, // + fileModel, baseURL
 	},
 	default: "gemini",

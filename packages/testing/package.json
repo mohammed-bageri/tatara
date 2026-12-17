@@ -38,8 +38,8 @@
 	"devDependencies": {
 		"@tatara/http": "workspace:^",
 		"@types/pg": "8.23.1",
-		"hono": "^4.13.13",
-		"ioredis": "^6.0.0",
+		"hono": "^5.0.3",
+		"ioredis": "^6.2.0",
 		"pg": "^8.23.1"
 	},
 	"publishConfig": {

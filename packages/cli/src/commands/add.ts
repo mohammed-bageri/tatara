@@ -88,7 +88,7 @@ function withMissingPackages(current: string, rendered: string): string {
 function withAllowedBuilds(current: string, rendered: string): string {
 	const wanted = [...rendered.matchAll(/^ {2}"?([^":\s]+)"?: true$/gm)].map((m) => m[1] as string);
 	const lines = current.replace(/^allowBuilds: \{\}$/m, "allowBuilds:").split("\n");
-	let header = lines.findIndex((line) => line === "allowBuilds:");
+	let header = lines.indexOf("allowBuilds:");
 	if (header < 0) {
 		lines.splice(lines.length - (lines.at(-1) === "" ? 1 : 0), 0, "allowBuilds:");
 		header = lines.indexOf("allowBuilds:");

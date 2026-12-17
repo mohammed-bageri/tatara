@@ -16,7 +16,8 @@ import {
 	TraceIdRatioBasedSampler,
 } from "@opentelemetry/sdk-trace";
 import { onShutdown } from "@tatara/core";
-import type { MiddlewareHandler } from "hono";
+import type { Context, MiddlewareHandler } from "hono";
+import { routePath } from "hono/route";
 
 export interface TelemetryOptions {
 	serviceName: string;
@@ -145,8 +146,14 @@ export function startTelemetry(options: TelemetryOptions): NodeSDK | null {
  * records `http.server.request.duration` (by method, route and status).
  */
 export function httpTracing(serviceName: string): MiddlewareHandler {
+	// Hono 5's routePath(c) is this middleware's own "/*" once next() returns; -1 is the matched route
+	const route = (c: Context) => routePath(c, -1);
 	// typed with the app's own Hono, not the one @hono/otel was built against
-	return httpInstrumentationMiddleware({ serviceName }) as unknown as MiddlewareHandler;
+	return httpInstrumentationMiddleware({
+		serviceName,
+		getRoute: route,
+		spanNameFactory: (c) => `${c.req.method} ${route(c)}`,
+	}) as unknown as MiddlewareHandler;
 }
 
 /** For pino's `mixin`: the active trace and span ids, so a log line links to its trace. */

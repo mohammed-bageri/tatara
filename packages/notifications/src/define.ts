@@ -136,7 +136,4 @@ export type NotificationsOf<C extends readonly NotificationDefinition<string, z.
 
 /** Who gets it: one user, a list, or everyone in the org with a role or permission. */
 export type Recipients =
-	| { user: string }
-	| { users: readonly string[] }
-	| { role: string }
-	| { permission: string };
+	{ user: string } | { users: readonly string[] } | { role: string } | { permission: string };

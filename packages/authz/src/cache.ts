@@ -29,8 +29,7 @@ interface StoredPermissions {
 
 /** What was invalidated: one member (in one org, or everywhere), or everything. */
 export type PermissionInvalidation =
-	| { kind: "member"; userId: string; orgId?: string }
-	| { kind: "all" };
+	{ kind: "member"; userId: string; orgId?: string } | { kind: "all" };
 
 /**
  * What the permission cache uses of a `@tatara/cache` Cache, spelled out so authz needs no import

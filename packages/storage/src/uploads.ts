@@ -70,9 +70,7 @@ export interface FinalizeOptions {
 type Unread = { ok: false; code: "NOT_FOUND" | "UPLOAD_CHANGED"; error: string };
 
 export type FinalizeResult =
-	| (ContentResult & { ok: true; key: string })
-	| (ContentResult & { ok: false })
-	| Unread;
+	(ContentResult & { ok: true; key: string }) | (ContentResult & { ok: false }) | Unread;
 
 const missing = (key: string): Unread => ({
 	ok: false,

@@ -143,6 +143,7 @@ export interface RouteDefinition<A extends string = string, E extends HttpEnv = 
 }
 
 /** Default export of every `routes/*.routes.ts`; discovered by `tatara sync`. */
+// biome-ignore lint/suspicious/noExplicitAny: OpenAPIHono is invariant in its env, so only `any` accepts every app's router
 export function defineRoutes<D extends RouteDefinition<string, any>>(definition: D): D {
 	return definition;
 }
@@ -161,6 +162,7 @@ export function createRouter<E extends HttpEnv>(options: CreateRouterOptions = {
 /** Mounts the discovered routes that belong to `app` under `prefix`. */
 export function mountRoutes<E extends HttpEnv>(
 	app: OpenAPIHono<E>,
+	// biome-ignore lint/suspicious/noExplicitAny: OpenAPIHono is invariant in its env
 	routes: readonly RouteDefinition<string, any>[],
 	options: { app: string; prefix: string },
 ): void {

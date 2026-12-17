@@ -62,8 +62,7 @@ export type UploadContextHandlers<C extends UploadContextBase> = {
 };
 
 type HandlerMaps<C extends UploadContextBase> =
-	| UploadContextHandlers<C>
-	| UploadContextHandlers<C>[];
+	UploadContextHandlers<C> | UploadContextHandlers<C>[];
 
 export interface UploadKeysOptions<C extends UploadContextBase> {
 	/** handler maps, merged in order (later wins), or a loader for them that runs once */

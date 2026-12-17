@@ -47,7 +47,7 @@
 		}
 	},
 	"devDependencies": {
-		"nodemailer": "^10.1.1",
+		"nodemailer": "^10.6.7",
 		"@tatara/core": "workspace:^",
 		"pino": "^10.4.0",
 		"@types/nodemailer": "^8.0.2",

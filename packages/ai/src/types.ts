@@ -86,8 +86,7 @@ export interface AIProviderResult {
 
 /** One piece of a streamed reply: text as it arrives, then one `finish`. */
 export type AIStreamChunk =
-	| { type: "text"; text: string }
-	| ({ type: "finish" } & Omit<AIProviderResult, "text">);
+	{ type: "text"; text: string } | ({ type: "finish" } & Omit<AIProviderResult, "text">);
 
 export interface AIEmbeddingResult {
 	/** One vector per input text, in order */

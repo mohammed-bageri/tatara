@@ -104,9 +104,7 @@ function afterQuietHours(at: Date, preferences: NotificationPreferences): Date {
 }
 
 export type Decision =
-	| { action: "send" }
-	| { action: "skip" }
-	| { action: "defer"; until: Date; digest: boolean };
+	{ action: "send" } | { action: "skip" } | { action: "defer"; until: Date; digest: boolean };
 
 /** What a user sees and changes: every category with each of its channels on or off. */
 export interface PreferencesView {

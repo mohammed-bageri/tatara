@@ -39,10 +39,10 @@
 		"@tatara/core": "^0.2.3"
 	},
 	"devDependencies": {
-		"@temporalio/client": "^1.25.0",
-		"@temporalio/worker": "^1.25.0",
-		"@temporalio/common": "^1.25.0",
-		"@temporalio/workflow": "^1.25.0",
+		"@temporalio/client": "^1.28.0",
+		"@temporalio/worker": "^1.28.0",
+		"@temporalio/common": "^1.28.0",
+		"@temporalio/workflow": "^1.28.0",
 		"zod": "^4.6.7",
 		"@tatara/core": "workspace:^",
 		"pino": "^10.4.0"

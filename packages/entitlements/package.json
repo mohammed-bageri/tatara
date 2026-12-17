@@ -46,7 +46,7 @@
 		"@tatara/core": "^0.2.3",
 		"@tatara/http": "^0.9.0",
 		"drizzle-orm": "^0.45.4",
-		"hono": "^4.13.13",
+		"hono": "^5.0.3",
 		"zod": "^4.6.7"
 	},
 	"peerDependenciesMeta": {
@@ -58,14 +58,14 @@
 		}
 	},
 	"devDependencies": {
-		"@hono/zod-openapi": "^1.6.3",
+		"@hono/zod-openapi": "^1.6.4",
 		"@tatara/auth": "workspace:^",
 		"@tatara/cache": "workspace:^",
 		"@tatara/core": "workspace:^",
 		"@tatara/http": "workspace:^",
-		"better-auth": "^1.7.8",
+		"better-auth": "^1.7.30",
 		"drizzle-orm": "^0.45.4",
-		"hono": "^4.13.13",
+		"hono": "^5.0.3",
 		"pino": "^10.4.0",
 		"zod": "^4.6.7"
 	},

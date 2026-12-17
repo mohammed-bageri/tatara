@@ -4,7 +4,7 @@
  *   node e2e/run.ts [--only a,b] [--parallel 2] [--keep] [--list]
  */
 import { type ChildProcess, spawn } from "node:child_process";
-import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { createServer } from "node:http";
 import type { AddressInfo } from "node:net";
 import { join, resolve } from "node:path";
@@ -771,7 +771,7 @@ async function runScenario(
 	mkdirSync(logDir, { recursive: true });
 	mkdirSync(RUNS, { recursive: true });
 
-	const step = async (name: string, fn: () => Promise<string | undefined | void>) => {
+	const step = async (name: string, fn: () => Promise<string | undefined>) => {
 		const t = Date.now();
 		try {
 			const detail = (await fn()) ?? undefined;

@@ -63,6 +63,11 @@ export interface GeminiOptions {
 	 * 0 turns thinking off on 2.5 Flash, -1 lets the model decide. Unset: the model's default.
 	 */
 	thinkingBudget?: number;
+	/**
+	 * Gemini API version. Default: `GOOGLE_GENAI_API_VERSION`, else "v1beta"; v1 lacks the
+	 * `-latest` aliases, preview models and context caching.
+	 */
+	apiVersion?: string;
 	client?: GeminiClient;
 }
 
@@ -225,7 +230,14 @@ export function geminiProvider(options: GeminiOptions): AIProvider {
 		: undefined;
 	const getClient = () => {
 		client ??= import("@google/genai").then(
-			({ GoogleGenAI }) => new GoogleGenAI({ apiKey: options.apiKey ?? "" }),
+			({ GoogleGenAI }) =>
+				new GoogleGenAI({
+					apiKey: options.apiKey ?? "",
+					// GOOGLE_GENAI_API_VERSION is left to the SDK, which also maps "beta"
+					...(options.apiVersion || !process.env.GOOGLE_GENAI_API_VERSION
+						? { apiVersion: options.apiVersion || "v1beta" }
+						: {}),
+				}),
 		);
 		return client;
 	};
