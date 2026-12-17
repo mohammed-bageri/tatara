@@ -1,5 +1,12 @@
 # @tatara/events
 
+## 0.5.1
+
+### Patch Changes
+
+- Updated dependencies [79bbb32]
+  - @tatara/core@0.3.0
+
 ## 0.5.0
 
 ### Minor Changes

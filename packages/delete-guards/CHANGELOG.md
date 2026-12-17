@@ -1,5 +1,12 @@
 # @tatara/delete-guards
 
+## 0.1.1
+
+### Patch Changes
+
+- Updated dependencies [79bbb32]
+  - @tatara/http@0.10.0
+
 ## 0.1.0
 
 ### Minor Changes

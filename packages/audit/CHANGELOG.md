@@ -1,5 +1,20 @@
 # @tatara/audit
 
+## 0.2.0
+
+### Minor Changes
+
+- 79bbb32: Require Hono 5 (`hono@^5`). In app code, `c.req.json()` now returns `unknown` and `c.req.query()` values may be `undefined`; signed cookies issued under Hono 4 no longer verify. See Hono's migration guide.
+
+### Patch Changes
+
+- Updated dependencies [79bbb32]
+- Updated dependencies [79bbb32]
+  - @tatara/core@0.3.0
+  - @tatara/http@0.10.0
+  - @tatara/auth@0.9.0
+  - @tatara/db@0.5.1
+
 ## 0.1.0
 
 ### Minor Changes

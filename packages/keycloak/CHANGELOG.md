@@ -1,5 +1,14 @@
 # @tatara/keycloak
 
+## 0.3.1
+
+### Patch Changes
+
+- Updated dependencies [79bbb32]
+- Updated dependencies [79bbb32]
+  - @tatara/core@0.3.0
+  - @tatara/auth@0.9.0
+
 ## 0.3.0
 
 ### Minor Changes

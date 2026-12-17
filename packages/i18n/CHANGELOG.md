@@ -1,5 +1,11 @@
 # @tatara/i18n
 
+## 0.6.0
+
+### Minor Changes
+
+- 79bbb32: Require Hono 5 (`hono@^5`). In app code, `c.req.json()` now returns `unknown` and `c.req.query()` values may be `undefined`; signed cookies issued under Hono 4 no longer verify. See Hono's migration guide.
+
 ## 0.5.1
 
 ### Patch Changes

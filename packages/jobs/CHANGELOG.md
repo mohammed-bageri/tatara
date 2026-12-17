@@ -1,5 +1,16 @@
 # @tatara/jobs
 
+## 0.7.0
+
+### Minor Changes
+
+- 79bbb32: Require `croner@^11`. Schedules run in UTC, so its DST changes don't apply.
+
+### Patch Changes
+
+- Updated dependencies [79bbb32]
+  - @tatara/core@0.3.0
+
 ## 0.6.0
 
 ### Minor Changes
