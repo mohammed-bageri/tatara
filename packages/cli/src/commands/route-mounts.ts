@@ -8,14 +8,20 @@ function lineOf(text: string, index: number): number {
 	return text.slice(0, index).split("\n").length;
 }
 
-/** The `defineRoutes(...)` call: where it starts, and its object literal's top-level text, if any. */
-function defineRoutesCall(text: string): { index: number; body: string | undefined } | undefined {
+type Body = { text: string; strings: string[] };
+
+/**
+ * The `defineRoutes(...)` call: where it starts, and its object literal's top-level text, if any.
+ * Top-level strings become `\u0001<n>\u0001` placeholders, so text inside a string is never read as a key.
+ */
+function defineRoutesCall(text: string): { index: number; body: Body | undefined } | undefined {
 	const call = DEFINE_ROUTES.exec(text);
 	if (!call) return undefined;
 	const open = call.index + call[0].length;
 	if (text[open] !== "{") return { index: call.index, body: undefined };
 	let depth = 0;
 	let body = "";
+	const strings: string[] = [];
 	for (let i = open; i < text.length; i++) {
 		const ch = text[i] ?? "";
 		// a mount written in a comment is not the mount
@@ -29,14 +35,15 @@ function defineRoutesCall(text: string): { index: number; body: string | undefin
 		if (ch === '"' || ch === "'" || ch === "`") {
 			let end = i + 1;
 			while (end < text.length && text[end] !== ch) end += text[end] === "\\" ? 2 : 1;
-			body += depth === 1 ? text.slice(i, end + 1) : " ";
+			if (depth === 1) body += `\u0001${strings.push(text.slice(i, end + 1)) - 1}\u0001`;
+			else body += " ";
 			i = end;
 			continue;
 		}
 		if (ch === "{" || ch === "[" || ch === "(") depth++;
 		else if (ch === "}" || ch === "]" || ch === ")") {
 			depth--;
-			if (depth === 0) return { index: call.index, body };
+			if (depth === 0) return { index: call.index, body: { text: body, strings } };
 		} else if (depth === 1) body += ch;
 		// nested text is blanked, so a key inside a nested object is not read as the mount's
 		if (depth > 1) body += " ";
@@ -44,8 +51,11 @@ function defineRoutesCall(text: string): { index: number; body: string | undefin
 	return { index: call.index, body: undefined };
 }
 
-const literal = (body: string, key: string) =>
-	new RegExp(`\\b${key}:\\s*["']([^"']+)["']\\s*(?:,|$)`).exec(body)?.[1];
+function literal(body: Body, key: string): string | undefined {
+	const at = new RegExp(`\\b${key}:\\s*\u0001(\\d+)\u0001\\s*(?:,|$)`).exec(body.text)?.[1];
+	const raw = at === undefined ? undefined : body.strings[Number(at)];
+	return raw === undefined ? undefined : /^(["'])([^"']+)\1$/.exec(raw)?.[2];
+}
 
 /** The literal `app` and `basePath` of a routes file's `defineRoutes`; a non-literal key is left out. */
 export function routeMount(text: string): { app?: string; basePath?: string } {

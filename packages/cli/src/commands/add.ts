@@ -87,11 +87,24 @@ function withMissingPackages(current: string, rendered: string): string {
  */
 export function withAllowedBuilds(current: string, rendered: string): string {
 	const wanted = [...rendered.matchAll(/^ {2}"?([^":\s]+)"?: true$/gm)].map((m) => m[1] as string);
-	const lines = current.replace(/^allowBuilds: \{\}$/m, "allowBuilds:").split("\n");
-	let header = lines.indexOf("allowBuilds:");
+	// a one-line `allowBuilds: { ... }` map becomes a block, so new entries go under one key
+	const lines = current
+		.replace(/^allowBuilds:\s*\{([^}\n]*)\}[ \t]*(#.*)?$/m, (_, inner: string) =>
+			[
+				"allowBuilds:",
+				...inner
+					.split(",")
+					.map((e) => e.trim())
+					.filter(Boolean)
+					.map((e) => `  ${e}`),
+			].join("\n"),
+		)
+		.split("\n");
+	const isHeader = (line: string) => /^allowBuilds:\s*(#.*)?$/.test(line);
+	let header = lines.findIndex(isHeader);
 	if (header < 0) {
 		lines.splice(lines.length - (lines.at(-1) === "" ? 1 : 0), 0, "allowBuilds:");
-		header = lines.indexOf("allowBuilds:");
+		header = lines.findIndex(isHeader);
 	}
 	let end = header + 1;
 	while (end < lines.length && /^\s+\S/.test(lines[end] ?? "")) end++;
