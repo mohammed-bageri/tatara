@@ -4,7 +4,7 @@
  *   node e2e/run.ts [--only a,b] [--parallel 2] [--keep] [--list]
  */
 import { type ChildProcess, spawn } from "node:child_process";
-import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { createServer } from "node:http";
 import type { AddressInfo } from "node:net";
 import { join, resolve } from "node:path";
@@ -771,7 +771,7 @@ async function runScenario(
 	mkdirSync(logDir, { recursive: true });
 	mkdirSync(RUNS, { recursive: true });
 
-	const step = async (name: string, fn: () => Promise<string | undefined | void>) => {
+	const step = async (name: string, fn: () => Promise<string | undefined>) => {
 		const t = Date.now();
 		try {
 			const detail = (await fn()) ?? undefined;
@@ -937,6 +937,41 @@ async function runScenario(
 				const failed = doctor.filter((c) => !c.ok);
 				if (failed.length) throw new Error(`doctor: ${JSON.stringify(failed)}`);
 				return `${routes.length} routes`;
+			})) &&
+			(await step("hono cli", async () => {
+				// plain `hono <command> <file>` as Hono's docs show: no --env-file, no NODE_ENV
+				const hono = async (args: string[], label: string, input?: string) => {
+					const res = await run(join(dir, "node_modules/.bin/hono"), args, {
+						cwd: dir,
+						env: { ...pathEnv, NODE_ENV: undefined },
+						log: join(logDir, `${label}.log`),
+						...(input === undefined ? {} : { input }),
+					});
+					try {
+						return JSON.parse(res.stdout) as { ok: boolean; data: Record<string, unknown> };
+					} catch {
+						throw new Error(`${label}: stdout is not JSON:\n${res.stdout.slice(0, 500)}`);
+					}
+				};
+				const api = "src/apps/api/app.ts";
+				const routes = await hono(["routes", api], "hono-routes");
+				const listed = (routes.data.routes as unknown[] | undefined)?.length ?? 0;
+				if (!routes.ok || listed === 0) throw new Error(`hono routes: ${JSON.stringify(routes)}`);
+				const health = await hono(["request", "/health", api, "--compact"], "hono-request");
+				if (!health.ok || health.data.status !== 200)
+					throw new Error(`hono request /health: ${JSON.stringify(health)}`);
+				const batch = await hono(
+					["batch", "-", api, "--compact"],
+					"hono-batch",
+					'{"path":"/health","expect":{"status":200}}\n{"path":"/ready","expect":{"status":200}}\n',
+				);
+				if (!batch.ok || (batch.data.summary as { failed?: number } | undefined)?.failed !== 0)
+					throw new Error(`hono batch: ${JSON.stringify(batch)}`);
+				if (existsSync(join(dir, "src/apps/admin/app.ts"))) {
+					const admin = await hono(["routes", "src/apps/admin/app.ts"], "hono-routes-admin");
+					if (!admin.ok) throw new Error(`hono routes (admin): ${JSON.stringify(admin)}`);
+				}
+				return `${listed} routes`;
 			})) &&
 			(await step("contracts", async () => {
 				await sh(tatara, ["contracts"], "contracts");

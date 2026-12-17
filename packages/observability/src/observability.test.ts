@@ -54,6 +54,7 @@ describe("telemetry", () => {
 		const traces = otlp.received.filter((r) => r.path === "/v1/traces");
 		expect(traces.length).toBeGreaterThan(0);
 		expect(traces.map((t) => t.body).join("")).toContain(ids.trace_id as string);
+		expect(traces.map((t) => t.body).join("")).toContain('"GET /hello"');
 		expect(traceIds()).toEqual({});
 	});
 });

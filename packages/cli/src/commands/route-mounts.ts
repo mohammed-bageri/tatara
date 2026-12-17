@@ -18,6 +18,14 @@ function defineRoutesCall(text: string): { index: number; body: string | undefin
 	let body = "";
 	for (let i = open; i < text.length; i++) {
 		const ch = text[i] ?? "";
+		// a mount written in a comment is not the mount
+		if (ch === "/" && (text[i + 1] === "/" || text[i + 1] === "*")) {
+			const close = text[i + 1] === "/" ? "\n" : "*/";
+			const end = text.indexOf(close, i + 2);
+			i = end < 0 ? text.length : end + close.length - 1;
+			body += " ";
+			continue;
+		}
 		if (ch === '"' || ch === "'" || ch === "`") {
 			let end = i + 1;
 			while (end < text.length && text[end] !== ch) end += text[end] === "\\" ? 2 : 1;
@@ -38,6 +46,15 @@ function defineRoutesCall(text: string): { index: number; body: string | undefin
 
 const literal = (body: string, key: string) =>
 	new RegExp(`\\b${key}:\\s*["']([^"']+)["']\\s*(?:,|$)`).exec(body)?.[1];
+
+/** The literal `app` and `basePath` of a routes file's `defineRoutes`; a non-literal key is left out. */
+export function routeMount(text: string): { app?: string; basePath?: string } {
+	const body = defineRoutesCall(text)?.body;
+	if (body === undefined) return {};
+	const app = literal(body, "app");
+	const basePath = literal(body, "basePath");
+	return { ...(app === undefined ? {} : { app }), ...(basePath === undefined ? {} : { basePath }) };
+}
 
 /**
  * Route files whose `defineRoutes` app or basePath is not a string literal: a constant or a

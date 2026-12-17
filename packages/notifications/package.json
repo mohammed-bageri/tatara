@@ -42,7 +42,7 @@
 		"@hono/zod-openapi": "^1.6.3",
 		"@tatara/auth": "^0.8.0",
 		"@tatara/http": "^0.9.0",
-		"hono": "^4.13.13"
+		"hono": "^5.0.3"
 	},
 	"peerDependenciesMeta": {
 		"drizzle-orm": {
@@ -69,10 +69,10 @@
 		"drizzle-orm": "^0.45.4",
 		"pg": "^8.23.1",
 		"@types/pg": "8.23.1",
-		"@hono/zod-openapi": "^1.6.3",
+		"@hono/zod-openapi": "^1.6.4",
 		"@tatara/auth": "workspace:^",
 		"@tatara/http": "workspace:^",
-		"hono": "^4.13.13"
+		"hono": "^5.0.3"
 	},
 	"publishConfig": {
 		"access": "public"

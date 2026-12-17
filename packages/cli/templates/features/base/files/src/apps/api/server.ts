@@ -4,6 +4,7 @@ import { env } from "#core/config/env";
 import { logger } from "#core/logging/logger";
 // tatara:slot imports
 
+// Hono's serve() from @hono/node-server, plus graceful shutdown
 startServer(app, {
 	port: env.PORT,
 	name: "api",

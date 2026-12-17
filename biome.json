@@ -1,5 +1,5 @@
 {
-	"$schema": "https://biomejs.dev/schemas/2.5.15/schema.json",
+	"$schema": "https://biomejs.dev/schemas/2.6.11/schema.json",
 	"files": {
 		"includes": [
 			"**",
@@ -11,11 +11,19 @@
 		]
 	},
 	"formatter": { "indentStyle": "tab", "lineWidth": 100 },
+	"markdown": { "formatter": { "enabled": false } },
+	"yaml": { "formatter": { "enabled": false } },
 	"javascript": { "formatter": { "quoteStyle": "double" } },
 	"linter": {
 		"rules": {
 			"style": { "useImportType": "error", "noNonNullAssertion": "off" },
 			"suspicious": { "noConsole": "off" }
 		}
-	}
+	},
+	"overrides": [
+		{
+			"includes": ["packages/cli/src/**"],
+			"linter": { "rules": { "suspicious": { "noTemplateCurlyInString": "off" } } }
+		}
+	]
 }

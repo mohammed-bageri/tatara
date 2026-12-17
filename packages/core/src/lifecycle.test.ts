@@ -42,7 +42,12 @@ describe("lifecycle", () => {
 		const order: string[] = [];
 		const life = createLifecycle({ exit: () => {} });
 		life.waitUntil(
-			new Promise<void>((r) => setTimeout(() => r(order.push("work") as unknown as void), 20)),
+			new Promise<void>((r) =>
+				setTimeout(() => {
+					order.push("work");
+					r();
+				}, 20),
+			),
 		);
 		life.onShutdown("hook", () => {
 			order.push("hook");

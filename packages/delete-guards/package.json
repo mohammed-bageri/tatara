@@ -27,10 +27,10 @@
 		"@tatara/http": "^0.9.0"
 	},
 	"devDependencies": {
-		"@hono/zod-openapi": "^1.6.3",
+		"@hono/zod-openapi": "^1.6.4",
 		"@tatara/core": "workspace:^",
 		"@tatara/http": "workspace:^",
-		"hono": "^4.13.13",
+		"hono": "^5.0.3",
 		"zod": "^4.6.7"
 	},
 	"publishConfig": {

@@ -120,7 +120,7 @@ describe("idempotency", () => {
 		a.post("/orders", async (c) => {
 			calls++;
 			await handler?.();
-			const body = await c.req.json();
+			const body = await c.req.json<Record<string, unknown>>();
 			return c.json({ id: calls, ...body }, 201);
 		});
 		handleErrors(a);

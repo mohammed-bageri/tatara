@@ -85,10 +85,10 @@ function withMissingPackages(current: string, rendered: string): string {
  * The app's pnpm-workspace.yaml allowing the install scripts the add-ons need (pnpm stops at one
  * nobody decided on). Only `allowBuilds` changes, and a build the app set to false stays false.
  */
-function withAllowedBuilds(current: string, rendered: string): string {
+export function withAllowedBuilds(current: string, rendered: string): string {
 	const wanted = [...rendered.matchAll(/^ {2}"?([^":\s]+)"?: true$/gm)].map((m) => m[1] as string);
 	const lines = current.replace(/^allowBuilds: \{\}$/m, "allowBuilds:").split("\n");
-	let header = lines.findIndex((line) => line === "allowBuilds:");
+	let header = lines.indexOf("allowBuilds:");
 	if (header < 0) {
 		lines.splice(lines.length - (lines.at(-1) === "" ? 1 : 0), 0, "allowBuilds:");
 		header = lines.indexOf("allowBuilds:");

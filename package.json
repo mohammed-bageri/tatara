@@ -24,11 +24,11 @@
 		"build:libs": "pnpm -r --filter \"./packages/*\" --filter \"!@tatara/cli\" --filter \"!create-tatara\" run build"
 	},
 	"devDependencies": {
-		"@biomejs/biome": "2.5.15",
+		"@biomejs/biome": "2.6.11",
 		"@changesets/cli": "3.0.3",
-		"@types/node": "24.19.2",
-		"tsdown": "0.23.1",
+		"@types/node": "24.19.5",
+		"tsdown": "0.23.10",
 		"typescript": "7.0.2",
-		"vitest": "5.0.4"
+		"vitest": "5.1.2"
 	}
 }

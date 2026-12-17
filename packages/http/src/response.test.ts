@@ -1,4 +1,3 @@
-import { z } from "@hono/zod-openapi";
 import { describe, expect, it } from "vitest";
 import { createPagination } from "./response.ts";
 

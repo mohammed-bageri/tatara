@@ -67,7 +67,12 @@ describe("metrics", () => {
 		const app = new Hono();
 		app.use(httpTracing("test-app"));
 		app.get("/orders/:id", (c) => c.text("ok"));
+		const invoices = new Hono();
+		invoices.get("/:id", (c) => c.text("ok"));
+		app.route("/api/invoices", invoices);
 		expect((await app.request("/orders/1")).status).toBe(200);
+		expect((await app.request("/api/invoices/7")).status).toBe(200);
+		expect((await app.request("/missing/123")).status).toBe(404);
 		const mailer = instrumentMailer(
 			{
 				async send(message: { to: string }) {
@@ -91,6 +96,9 @@ describe("metrics", () => {
 		])
 			expect(exported).toContain(`"${name}"`);
 		expect(exported).toContain('"/orders/:id"');
+		// a mounted router keeps its full pattern; a 404 stays one bounded series, not its URL
+		expect(exported).toContain('"/api/invoices/:id"');
+		expect(exported).not.toContain("/missing/123");
 		expect(exported).toContain('"failed"');
 		// logs: false exports none
 		expect(otlp.paths()).not.toContain("/v1/logs");

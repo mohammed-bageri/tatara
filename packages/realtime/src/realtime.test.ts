@@ -963,7 +963,7 @@ describe.skipIf(!REDIS_URL)("realtime across processes (Redis)", { timeout: 20_0
 		await worker.publishToUser("o1", "u1", "x", {});
 		await new Promise((r) => setTimeout(r, 100));
 		expect(unhandled).toEqual([]);
-		expect(warnings.some((w: any) => w?.err)).toBe(true);
+		expect(warnings.some((w) => (w as { err?: unknown } | undefined)?.err)).toBe(true);
 	});
 
 	it("logs and drops a publish when Redis ping hangs, resolving quickly", async () => {
@@ -996,7 +996,11 @@ describe.skipIf(!REDIS_URL)("realtime across processes (Redis)", { timeout: 20_0
 		await worker.publishToUser("o1", "u1", "x", {});
 		const elapsed = Date.now() - start;
 		expect(elapsed).toBeLessThan(2000);
-		expect(warnings.some((w: any) => w?.err?.message?.includes("timeout"))).toBe(true);
+		expect(
+			warnings.some((w) =>
+				((w as { err?: Error } | undefined)?.err?.message ?? "").includes("timeout"),
+			),
+		).toBe(true);
 	});
 
 	it("has sent the event by the time publish resolves, so a short-lived process can exit", async () => {

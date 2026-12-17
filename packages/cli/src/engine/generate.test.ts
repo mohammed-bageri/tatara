@@ -1,6 +1,10 @@
+import { execFileSync } from "node:child_process";
+import { mkdtempSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 import type { Addon, AppOptions, AuthMethod } from "../features/types.ts";
-import { isFrameworkTest, renderApp } from "./generate.ts";
+import { envModule, isFrameworkTest, renderApp } from "./generate.ts";
 import { validateOptions } from "./resolve.ts";
 import { hasSlots } from "./slots.ts";
 
@@ -232,6 +236,45 @@ describe("renderApp", () => {
 		expect([...files.keys()].sort()).toMatchSnapshot();
 	});
 
+	it("sets every HTTP app up for Hono CLI", async () => {
+		const files = await renderApp(
+			validateOptions({
+				name: "app",
+				orm: "drizzle",
+				database: "postgres",
+				auth: "better-auth",
+				authMethods: ["password"],
+				addons: ["entitlements", "cache", "admin"],
+				packageManager: "pnpm",
+			}),
+		);
+		expect(files.get("src/apps/api/app.ts")).toMatch(/\nexport default app;\n$/);
+		expect(files.get("src/apps/admin/app.ts")).toMatch(/\nexport default app;\n$/);
+		const pkg = JSON.parse(files.get("package.json") ?? "{}") as {
+			devDependencies: Record<string, string>;
+		};
+		expect(pkg.devDependencies["@hono/cli"]).toBeDefined();
+		const agents = files.get("AGENTS.md") ?? "";
+		expect(agents).toContain("This is a Hono app");
+		expect(agents).toContain("## Hono CLI");
+		expect(agents).toContain("pnpm hono request /health src/apps/api/app.ts");
+	});
+
+	it("lets pnpm run esbuild's install script, which Hono CLI needs, in every app", async () => {
+		const files = await renderApp(
+			validateOptions({
+				name: "app",
+				orm: "none",
+				database: "none",
+				auth: "none",
+				authMethods: [],
+				addons: [],
+				packageManager: "pnpm",
+			}),
+		);
+		expect(files.get("pnpm-workspace.yaml")).toContain('  "esbuild": true');
+	});
+
 	it("only includes compose services the options need", async () => {
 		const files = await renderApp(
 			validateOptions({
@@ -316,4 +359,43 @@ describe("renderApp", () => {
 			);
 		},
 	);
+});
+
+describe("generated env.ts loads .env for tools run without --env-file", () => {
+	const source = envModule([]);
+	const loader = source
+		.split("\n")
+		.filter((line) => line.includes('from "node:fs"') || line.includes("process.loadEnvFile"));
+
+	it("loads .env before anything reads NODE_ENV", () => {
+		expect(loader).toHaveLength(2);
+		expect(source.indexOf("process.loadEnvFile")).toBeLessThan(
+			source.indexOf("createLocalDefault("),
+		);
+	});
+
+	const probe = (env: Record<string, string>, dotenv?: string) => {
+		const dir = mkdtempSync(join(tmpdir(), "tatara-env-"));
+		if (dotenv !== undefined) writeFileSync(join(dir, ".env"), dotenv);
+		writeFileSync(
+			join(dir, "probe.mjs"),
+			`${loader.join("\n")}\nconsole.log(JSON.stringify(process.env.X ?? null));\n`,
+		);
+		const { NODE_ENV: _drop, X: _x, ...rest } = process.env;
+		return execFileSync(process.execPath, ["probe.mjs"], {
+			cwd: dir,
+			env: { ...rest, ...env },
+			encoding: "utf8",
+		}).trim();
+	};
+
+	it("reads .env when NODE_ENV is unset", () => {
+		expect(probe({}, "NODE_ENV=development\nX=1\n")).toBe('"1"');
+	});
+	it("leaves .env alone once NODE_ENV is set (scripts, tests, production)", () => {
+		expect(probe({ NODE_ENV: "test" }, "X=1\n")).toBe("null");
+	});
+	it("does nothing without a .env", () => {
+		expect(probe({})).toBe("null");
+	});
 });

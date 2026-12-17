@@ -24,7 +24,10 @@ export const base: Feature = {
 		"tsdown",
 		"@biomejs/biome",
 		"pino-pretty",
+		"@hono/cli",
 	],
+	// @hono/cli bundles the app with esbuild
+	allowBuilds: ["esbuild"],
 	scripts: {
 		dev: "tatara dev",
 		"dev:down": "tatara dev --down",

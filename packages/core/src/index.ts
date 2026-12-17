@@ -55,7 +55,13 @@ export {
 	type LockResult,
 	type LockStore,
 } from "./lock.ts";
-export { type CoreLogger, type LoggerConfig, levelToSeverity, loggerOptions } from "./logger.ts";
+export {
+	type CoreLogger,
+	type LoggerConfig,
+	levelToSeverity,
+	loggerDestination,
+	loggerOptions,
+} from "./logger.ts";
 export {
 	createReadiness,
 	type ReadinessOptions,

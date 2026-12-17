@@ -37,8 +37,7 @@ export function replacesSuppression(existing: SuppressionReason, next: Suppressi
 }
 
 export type SuppressedSend =
-	| (SentEmail & { suppressed?: never })
-	| { suppressed: SuppressionReason };
+	(SentEmail & { suppressed?: never }) | { suppressed: SuppressionReason };
 
 export interface SuppressionList {
 	reason(orgId: string, address: string): Promise<SuppressionReason | null>;

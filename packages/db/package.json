@@ -65,8 +65,8 @@
 	},
 	"devDependencies": {
 		"pg": "^8.23.1",
-		"mariadb": "^3.4.5",
-		"mysql2": "^3.24.6",
+		"mariadb": "^3.5.4",
+		"mysql2": "^3.27.0",
 		"drizzle-orm": "^0.45.4",
 		"@tatara/core": "workspace:^",
 		"@types/pg": "8.23.1",

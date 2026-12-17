@@ -24,10 +24,10 @@
 		"typecheck": "tsc --noEmit"
 	},
 	"peerDependencies": {
-		"hono": "^4.13.13"
+		"hono": "^5.0.3"
 	},
 	"devDependencies": {
-		"hono": "^4.13.13",
+		"hono": "^5.0.3",
 		"zod": "^4.6.7"
 	},
 	"publishConfig": {

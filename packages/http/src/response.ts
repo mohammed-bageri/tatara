@@ -247,6 +247,7 @@ export function createPagination<S extends string = "pageSize">(
 			return {
 				success: true as const,
 				data,
+				// biome-ignore lint/suspicious/noExplicitAny: a typed meta breaks route response inference (#101)
 				meta: { ...meta(position.page, size, position.total), ...extra?.meta } as any,
 				...(extra?.message === undefined ? {} : { message: extra.message }),
 			};

@@ -18,7 +18,10 @@ function closeServer(server: ServerType, drainMs: number): Promise<void> {
 	});
 }
 
-/** Starts an HTTP app; on shutdown stops accepting connections and drains in-flight requests. */
+/**
+ * Hono's `serve()` from `@hono/node-server`, plus a listening log line, graceful shutdown (stop
+ * accepting, drain in-flight requests on SIGTERM) and an `onServer` hook.
+ */
 export function startServer<E extends HttpEnv>(
 	app: OpenAPIHono<E>,
 	options: {
