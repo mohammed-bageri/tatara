@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { nonLiteralMounts, routeMountCollisions } from "./route-mounts.ts";
+import { nonLiteralMounts, routeMount, routeMountCollisions } from "./route-mounts.ts";
 
 const route = (app: string, basePath: string) =>
 	`const router = createRouter();\nexport default defineRoutes({ app: "${app}", basePath: "${basePath}", router });\n`;
@@ -112,5 +112,17 @@ describe("nonLiteralMounts", () => {
 	it("ignores files that are not route files", () => {
 		const sources = new Map([["src/modules/a/services/a.ts", "defineRoutes(definition);"]]);
 		expect(nonLiteralMounts(sources)).toEqual([]);
+	});
+});
+
+describe("routeMount", () => {
+	it("reads a literal app and basePath", () => {
+		expect(routeMount(route("admin", "/staff"))).toEqual({ app: "admin", basePath: "/staff" });
+	});
+	it("leaves out what is not a literal", () => {
+		expect(
+			routeMount('export default defineRoutes({ app: "api", basePath: BASE, router });\n'),
+		).toEqual({ app: "api" });
+		expect(routeMount("export default {};\n")).toEqual({});
 	});
 });

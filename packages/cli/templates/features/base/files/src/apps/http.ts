@@ -2,7 +2,6 @@ import {
 	corsOrigin,
 	createApp,
 	handleErrors,
-	mountRoutes,
 	requireOriginSecret,
 	serveOpenApi,
 } from "@tatara/http";
@@ -12,7 +11,7 @@ import type { AppEnv } from "#core/http/context";
 import { redactPath } from "#core/http/redact";
 import type { AppName } from "#core/http/routes";
 import { logger } from "#core/logging/logger";
-import { routes } from "#generated/routes";
+import { mountRoutes } from "#generated/routes";
 // tatara:slot imports
 
 export const API_PREFIX = "/api";
@@ -58,7 +57,7 @@ export function createHttpApp(name: AppName, options: { title: string }) {
 
 	// tatara:slot routes
 
-	mountRoutes(app, routes, { app: name, prefix: API_PREFIX });
+	mountRoutes(app, name, API_PREFIX);
 	serveOpenApi(app, {
 		title: options.title,
 		// tatara:slot openapi-options

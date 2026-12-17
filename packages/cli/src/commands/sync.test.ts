@@ -474,4 +474,53 @@ describe("sync: identifier collisions", () => {
 			'import routes_modules_notifications_notification_routes from "#modules/notifications/routes/notification.routes";',
 		);
 	});
+
+	describe("routes.ts mounts every routes file with app.route()", () => {
+		const routeFile = (app: string, basePath: string) =>
+			`export default defineRoutes({ app: "${app}", basePath: "${basePath}", router });\n`;
+
+		it("groups app.route() lines per app, in file order", async () => {
+			const root = app({
+				"src/modules/projects/routes/project.routes.ts": routeFile("api", "/projects"),
+				"src/modules/users/routes/me.routes.ts": routeFile("api", "/me"),
+				"src/modules/staff/routes/staff.routes.ts": routeFile("admin", "/staff"),
+			});
+			await sync(loadProject(root));
+			const routes = generated(root, "routes.ts");
+			expect(routes).toContain(
+				"export function mountRoutes(app: OpenAPIHono<AppEnv>, name: AppName, prefix: string): void {",
+			);
+			expect(routes).toContain('import type { OpenAPIHono } from "@hono/zod-openapi";');
+			const admin = routes.indexOf('if (name === "admin") {');
+			const api = routes.indexOf('if (name === "api") {');
+			expect(admin).toBeGreaterThan(-1);
+			expect(api).toBeGreaterThan(admin);
+			expect(routes).toContain(
+				"app.route(`${prefix}/projects`, routes_modules_projects_project_routes.router);",
+			);
+			expect(routes.indexOf("/projects`")).toBeLessThan(routes.indexOf("/me`"));
+			expect(routes).toContain("export const routes: RouteDefinition[] = [");
+		});
+
+		it("mounts a file whose mount is not a literal by its runtime values", async () => {
+			const root = app({
+				"src/modules/projects/routes/project.routes.ts":
+					"export default defineRoutes({ app: APP, basePath: BASE, router });\n",
+			});
+			await sync(loadProject(root));
+			expect(generated(root, "routes.ts")).toContain(
+				"if (routes_modules_projects_project_routes.app === name) app.route(`${prefix}${routes_modules_projects_project_routes.basePath}`, routes_modules_projects_project_routes.router);",
+			);
+		});
+
+		it("keeps an app with no routes files valid", async () => {
+			const root = app({});
+			await sync(loadProject(root));
+			const routes = generated(root, "routes.ts");
+			expect(routes).toContain("export const routes: RouteDefinition[] = [];");
+			expect(routes).toContain(
+				"export function mountRoutes(_app: OpenAPIHono<AppEnv>, _name: AppName, _prefix: string): void {}",
+			);
+		});
+	});
 });

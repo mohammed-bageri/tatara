@@ -39,6 +39,15 @@ function defineRoutesCall(text: string): { index: number; body: string | undefin
 const literal = (body: string, key: string) =>
 	new RegExp(`\\b${key}:\\s*["']([^"']+)["']\\s*(?:,|$)`).exec(body)?.[1];
 
+/** The literal `app` and `basePath` of a routes file's `defineRoutes`; a non-literal key is left out. */
+export function routeMount(text: string): { app?: string; basePath?: string } {
+	const body = defineRoutesCall(text)?.body;
+	if (body === undefined) return {};
+	const app = literal(body, "app");
+	const basePath = literal(body, "basePath");
+	return { ...(app === undefined ? {} : { app }), ...(basePath === undefined ? {} : { basePath }) };
+}
+
 /**
  * Route files whose `defineRoutes` app or basePath is not a string literal: a constant or a
  * computed value hides the mount from the duplicate-base-path check.
