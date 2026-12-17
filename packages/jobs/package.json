@@ -1,6 +1,6 @@
 {
 	"name": "@tatara/jobs",
-	"version": "0.6.0",
+	"version": "0.7.0",
 	"description": "tatara jobs: consumers, schedules, a typed producer, and worker and cron runners over inline, Postgres, BullMQ and Kafka drivers",
 	"type": "module",
 	"license": "MIT",
@@ -44,7 +44,7 @@
 		"ioredis": "^6.0.0",
 		"croner": "^11.1.0",
 		"zod": "^4.6.7",
-		"@tatara/core": "^0.2.3",
+		"@tatara/core": "^0.3.0",
 		"kafkajs": "^2.2.4",
 		"@opentelemetry/api": "^1.10.0"
 	},

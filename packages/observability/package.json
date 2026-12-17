@@ -1,6 +1,6 @@
 {
 	"name": "@tatara/observability",
-	"version": "0.5.0",
+	"version": "0.6.0",
 	"description": "tatara observability: OpenTelemetry traces and metrics over OTLP, Hono tracing, trace ids in logs",
 	"type": "module",
 	"license": "MIT",
@@ -36,7 +36,7 @@
 		"@opentelemetry/auto-instrumentations-node": "^0.84.1",
 		"@opentelemetry/resources": "^3.0.0",
 		"@hono/otel": "^1.4.1",
-		"@tatara/core": "^0.2.3",
+		"@tatara/core": "^0.3.0",
 		"@opentelemetry/sdk-trace": "^3.0.0",
 		"hono": "^5.0.3",
 		"import-in-the-middle": "^3.5.3",

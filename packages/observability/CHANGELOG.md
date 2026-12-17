@@ -1,5 +1,16 @@
 # @tatara/observability
 
+## 0.6.0
+
+### Minor Changes
+
+- 79bbb32: Require Hono 5, `@hono/otel` 1.4 and OpenTelemetry JS 0.302. `httpTracing()` keeps tagging spans and `http.server.request.duration` with the matched route (`/orders/:id`); under Hono 5 `@hono/otel` alone would record `/*` for every request.
+
+### Patch Changes
+
+- Updated dependencies [79bbb32]
+  - @tatara/core@0.3.0
+
 ## 0.5.0
 
 ### Minor Changes

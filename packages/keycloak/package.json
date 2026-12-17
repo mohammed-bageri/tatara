@@ -1,6 +1,6 @@
 {
 	"name": "@tatara/keycloak",
-	"version": "0.3.0",
+	"version": "0.3.1",
 	"description": "tatara Keycloak: better-auth plugins that accept Keycloak access tokens and sign in only Keycloak users",
 	"type": "module",
 	"license": "MIT",
@@ -31,8 +31,8 @@
 		"better-auth": "^1.7.8",
 		"jose": "^6.2.12",
 		"zod": "^4.6.7",
-		"@tatara/auth": "^0.8.0",
-		"@tatara/core": "^0.2.3"
+		"@tatara/auth": "^0.9.0",
+		"@tatara/core": "^0.3.0"
 	},
 	"devDependencies": {
 		"better-auth": "^1.7.30",
