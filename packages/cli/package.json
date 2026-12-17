@@ -1,6 +1,6 @@
 {
 	"name": "@tatara/cli",
-	"version": "0.26.2",
+	"version": "0.26.3",
 	"description": "Create and grow opinionated Hono backends",
 	"type": "module",
 	"license": "MIT",
