@@ -199,4 +199,14 @@ describe("withAllowedBuilds", () => {
 		expect(next).toContain('  "esbuild": true');
 		expect(next).toContain('  "prisma": true');
 	});
+	it("matches single-quoted entries, so an existing one is not added twice", () => {
+		const next = withAllowedBuilds("allowBuilds: { 'esbuild': true }\n", wanted);
+		expect(next.match(/esbuild/g)).toHaveLength(1);
+		expect(next.match(/^allowBuilds:/gm)).toHaveLength(1);
+	});
+	it("leaves an allowBuilds map it cannot rewrite safely as it is", () => {
+		for (const current of ['allowBuilds: { "a,b": true }\n', "allowBuilds: { a: { b: true } }\n"]) {
+			expect(withAllowedBuilds(current, wanted)).toBe(current);
+		}
+	});
 });
