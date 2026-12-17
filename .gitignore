@@ -4,3 +4,8 @@ dist/
 *.tgz
 .DS_Store
 .superpowers/
+
+# internal design notes and plans stay local
+docs/plans/
+docs/specs/
+docs/superpowers/
