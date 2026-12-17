@@ -88,19 +88,24 @@ function withMissingPackages(current: string, rendered: string): string {
 export function withAllowedBuilds(current: string, rendered: string): string {
 	const wanted = [...rendered.matchAll(/^ {2}"?([^":\s]+)"?: true$/gm)].map((m) => m[1] as string);
 	// a one-line `allowBuilds: { ... }` map becomes a block, so new entries go under one key
-	const lines = current
-		.replace(/^allowBuilds:\s*\{([^}\n]*)\}[ \t]*(#.*)?$/m, (_, inner: string) =>
-			[
-				"allowBuilds:",
-				...inner
-					.split(",")
-					.map((e) => e.trim())
-					.filter(Boolean)
-					.map((e) => `  ${e}`),
-			].join("\n"),
-		)
-		.split("\n");
+	const flow = /^allowBuilds:\s*\{([^}\n]*)\}[ \t]*(#.*)?$/m.exec(current);
+	const entries = (flow?.[1] ?? "")
+		.split(",")
+		.map((e) => e.trim())
+		.filter(Boolean);
+	// a form this can't rewrite safely (nested maps, quoted commas, multi-line flow) is left alone
+	if (
+		flow &&
+		!entries.every((e) => /^(?:"[^"]*"|'[^']*'|[^\s:'"{}[\]]+)\s*:\s*[^\s{}[\]]+$/.test(e))
+	)
+		return current;
+	const lines = (
+		flow
+			? current.replace(flow[0], ["allowBuilds:", ...entries.map((e) => `  ${e}`)].join("\n"))
+			: current
+	).split("\n");
 	const isHeader = (line: string) => /^allowBuilds:\s*(#.*)?$/.test(line);
+	if (lines.some((line) => line.startsWith("allowBuilds:") && !isHeader(line))) return current;
 	let header = lines.findIndex(isHeader);
 	if (header < 0) {
 		lines.splice(lines.length - (lines.at(-1) === "" ? 1 : 0), 0, "allowBuilds:");
@@ -109,9 +114,10 @@ export function withAllowedBuilds(current: string, rendered: string): string {
 	let end = header + 1;
 	while (end < lines.length && /^\s+\S/.test(lines[end] ?? "")) end++;
 	for (const name of wanted) {
-		const at = lines
-			.slice(header + 1, end)
-			.findIndex((line) => line.trim().replace(/^"/, "").split(/"?:/)[0] === name);
+		const at = lines.slice(header + 1, end).findIndex((line) => {
+			const key = /^\s*(?:"([^"]*)"|'([^']*)'|([^\s:]+))\s*:/.exec(line);
+			return (key?.[1] ?? key?.[2] ?? key?.[3]) === name;
+		});
 		if (at < 0) {
 			lines.splice(header + 1, 0, `  "${name}": true`);
 			end++;
