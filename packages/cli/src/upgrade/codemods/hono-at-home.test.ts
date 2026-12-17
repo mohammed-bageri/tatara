@@ -99,4 +99,14 @@ describe("0.26.0 hono-at-home codemod", () => {
 		);
 		expect(files.map((f) => read(project, f))).toEqual(before);
 	});
+
+	it("allows esbuild's install script in pnpm-workspace.yaml, keeping the app's own choices", async () => {
+		const project = app({
+			"pnpm-workspace.yaml": 'allowBuilds:\n  "msgpackr-extract": false\n',
+		});
+		await run(project);
+		const workspace = read(project, "pnpm-workspace.yaml");
+		expect(workspace).toContain('  "esbuild": true');
+		expect(workspace).toContain('  "msgpackr-extract": false');
+	});
 });

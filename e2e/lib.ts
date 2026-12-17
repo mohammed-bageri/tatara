@@ -9,16 +9,26 @@ export const CLI = join(ROOT, "packages/cli");
 export function run(
 	cmd: string,
 	cmdArgs: string[],
-	options: { cwd: string; env?: NodeJS.ProcessEnv; timeoutMs?: number; log?: string },
-): Promise<{ code: number; out: string }> {
+	options: {
+		cwd: string;
+		env?: NodeJS.ProcessEnv;
+		timeoutMs?: number;
+		log?: string;
+		/** written to stdin, which is then closed */
+		input?: string;
+	},
+): Promise<{ code: number; out: string; stdout: string }> {
 	return new Promise((resolvePromise) => {
 		const child = spawn(cmd, cmdArgs, {
 			cwd: options.cwd,
 			env: { ...process.env, FORCE_COLOR: "0", ...options.env },
 		});
 		let out = "";
+		let stdout = "";
+		if (options.input !== undefined) child.stdin.end(options.input);
 		child.stdout.on("data", (d: Buffer) => {
 			out += d.toString();
+			stdout += d.toString();
 		});
 		child.stderr.on("data", (d: Buffer) => {
 			out += d.toString();
@@ -27,11 +37,11 @@ export function run(
 		child.on("close", (code) => {
 			clearTimeout(timer);
 			if (options.log) writeFileSync(options.log, out, { flag: "a" });
-			resolvePromise({ code: code ?? 1, out });
+			resolvePromise({ code: code ?? 1, out, stdout });
 		});
 		child.on("error", (error) => {
 			clearTimeout(timer);
-			resolvePromise({ code: 1, out: `${out}\n${String(error)}` });
+			resolvePromise({ code: 1, out: `${out}\n${String(error)}`, stdout });
 		});
 	});
 }

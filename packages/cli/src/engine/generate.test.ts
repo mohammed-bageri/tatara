@@ -260,6 +260,21 @@ describe("renderApp", () => {
 		expect(agents).toContain("pnpm hono request /health src/apps/api/app.ts");
 	});
 
+	it("lets pnpm run esbuild's install script, which Hono CLI needs, in every app", async () => {
+		const files = await renderApp(
+			validateOptions({
+				name: "app",
+				orm: "none",
+				database: "none",
+				auth: "none",
+				authMethods: [],
+				addons: [],
+				packageManager: "pnpm",
+			}),
+		);
+		expect(files.get("pnpm-workspace.yaml")).toContain('  "esbuild": true');
+	});
+
 	it("only includes compose services the options need", async () => {
 		const files = await renderApp(
 			validateOptions({
