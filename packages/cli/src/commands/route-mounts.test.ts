@@ -119,6 +119,13 @@ describe("routeMount", () => {
 	it("reads a literal app and basePath", () => {
 		expect(routeMount(route("admin", "/staff"))).toEqual({ app: "admin", basePath: "/staff" });
 	});
+	it("ignores mounts written in comments", () => {
+		expect(
+			routeMount(
+				'export default defineRoutes({\n\t// was app: "admin",\n\t/* basePath: "/old", */\n\tapp: "api",\n\tbasePath: "/notes",\n\trouter,\n});\n',
+			),
+		).toEqual({ app: "api", basePath: "/notes" });
+	});
 	it("leaves out what is not a literal", () => {
 		expect(
 			routeMount('export default defineRoutes({ app: "api", basePath: BASE, router });\n'),

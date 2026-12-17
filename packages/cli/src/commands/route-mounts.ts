@@ -18,6 +18,14 @@ function defineRoutesCall(text: string): { index: number; body: string | undefin
 	let body = "";
 	for (let i = open; i < text.length; i++) {
 		const ch = text[i] ?? "";
+		// a mount written in a comment is not the mount
+		if (ch === "/" && (text[i + 1] === "/" || text[i + 1] === "*")) {
+			const close = text[i + 1] === "/" ? "\n" : "*/";
+			const end = text.indexOf(close, i + 2);
+			i = end < 0 ? text.length : end + close.length - 1;
+			body += " ";
+			continue;
+		}
 		if (ch === '"' || ch === "'" || ch === "`") {
 			let end = i + 1;
 			while (end < text.length && text[end] !== ch) end += text[end] === "\\" ? 2 : 1;
