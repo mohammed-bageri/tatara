@@ -126,6 +126,13 @@ describe("routeMount", () => {
 			),
 		).toEqual({ app: "api", basePath: "/notes" });
 	});
+	it("ignores mounts written inside other strings", () => {
+		expect(
+			routeMount(
+				'export default defineRoutes({\n\tdescription: "was app: \'admin\', basePath: \'/old\',",\n\tapp: "api",\n\tbasePath: "/notes",\n\trouter,\n});\n',
+			),
+		).toEqual({ app: "api", basePath: "/notes" });
+	});
 	it("leaves out what is not a literal", () => {
 		expect(
 			routeMount('export default defineRoutes({ app: "api", basePath: BASE, router });\n'),

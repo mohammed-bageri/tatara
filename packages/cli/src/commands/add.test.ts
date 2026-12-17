@@ -6,7 +6,7 @@ import { renderApp, writeFiles } from "../engine/generate.ts";
 import type { AppOptions } from "../features/types.ts";
 import { loadProject } from "../project/config.ts";
 import { hashContent } from "../project/hashes.ts";
-import { addAddons } from "./add.ts";
+import { addAddons, withAllowedBuilds } from "./add.ts";
 
 const OPTIONS: AppOptions = {
 	name: "app",
@@ -176,5 +176,27 @@ describe("tatara add", () => {
 		await expect(addAddons(loadProject(noDb.root), ["notifications"], quiet)).rejects.toThrow(
 			/needs/,
 		);
+	});
+});
+
+describe("withAllowedBuilds", () => {
+	const wanted = '  "esbuild": true';
+	it("adds to an inline allowBuilds map without a second allowBuilds key", () => {
+		const next = withAllowedBuilds(
+			'packages: []\nallowBuilds: { "msgpackr-extract": false }\n',
+			wanted,
+		);
+		expect(next.match(/^allowBuilds:/gm)).toHaveLength(1);
+		expect(next).toContain('  "esbuild": true');
+		expect(next).toContain('"msgpackr-extract": false');
+	});
+	it("adds under an allowBuilds header that carries a comment", () => {
+		const next = withAllowedBuilds(
+			'allowBuilds: # install scripts we allow\n  "prisma": true\n',
+			wanted,
+		);
+		expect(next.match(/^allowBuilds:/gm)).toHaveLength(1);
+		expect(next).toContain('  "esbuild": true');
+		expect(next).toContain('  "prisma": true');
 	});
 });
