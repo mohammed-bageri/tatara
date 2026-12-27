@@ -32,8 +32,8 @@ export interface Adapter {
 }
 export interface Where {
 	field: string;
-	value: string | string[] | null;
-	operator?: "in";
+	value: string | string[] | Date | null;
+	operator?: "in" | "contains" | "gt";
 }
 
 export interface Org {

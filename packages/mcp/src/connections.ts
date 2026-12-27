@@ -109,6 +109,30 @@ export function createConnections(options: {
 		}));
 	}
 
+	/** Sign-in codes given but not used yet; Better Auth keeps them as JSON for two minutes. */
+	async function removeCodes(db: Adapter, { userId, clientId }: Connection, orgId: string | null) {
+		const rows = await db.findMany<{ id: string; value: string }>({
+			model: "verification",
+			where: [
+				{ field: "value", operator: "contains", value: `"userId":"${userId}"` },
+				{ field: "expiresAt", operator: "gt", value: new Date() },
+			],
+			limit: 1000,
+		});
+		for (const { id, value } of rows) {
+			const code = JSON.parse(value) as {
+				type?: string;
+				referenceId?: string;
+				query?: { client_id?: string };
+			};
+			const ours =
+				code.type === "authorization_code" &&
+				code.query?.client_id === clientId &&
+				(code.referenceId ?? null) === orgId;
+			if (ours) await db.deleteMany({ model: "verification", where: [{ field: "id", value: id }] });
+		}
+	}
+
 	return {
 		async list(orgId, userId) {
 			return find((await context()).adapter, [
@@ -133,6 +157,7 @@ export function createConnections(options: {
 				{ field: "referenceId", value: orgId },
 			];
 			const remove = async (db: Adapter) => {
+				await removeCodes(db, connection, orgId);
 				// the consent goes last: if this fails half-way the connection is still listed, to end again
 				for (const model of ["oauthRefreshToken", "oauthAccessToken", "oauthConsent"]) {
 					await db.deleteMany({ model, where });

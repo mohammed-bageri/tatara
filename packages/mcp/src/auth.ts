@@ -91,6 +91,20 @@ export function mcpAuth(options: McpAuthOptions): {
 		hooks: {
 			before: [
 				{
+					// a connection outlives the visit of the staff member who made it
+					matcher: (ctx) =>
+						["/oauth2/authorize", "/oauth2/continue", "/oauth2/consent"].includes(ctx.path ?? ""),
+					handler: createAuthMiddleware(async (ctx) => {
+						const session = await getSessionFromCtx(ctx);
+						if ((session?.session as { impersonatedBy?: string } | undefined)?.impersonatedBy) {
+							throw refuse(
+								"access_denied",
+								"You can't connect an app while impersonating someone.",
+							);
+						}
+					}),
+				},
+				{
 					matcher: (ctx) => ctx.path === "/oauth2/consent",
 					handler: createAuthMiddleware(async (ctx) => {
 						if (ctx.body?.accept !== true) return;
@@ -122,6 +136,7 @@ export function mcpAuth(options: McpAuthOptions): {
 				resource: address.one,
 				scopes: ["offline_access", ...options.scopes],
 				accessTokenExpiresIn: 15 * 60,
+				codeExpiresIn: 2 * 60,
 				// customAccessTokenClaims decides which organisation an address accepts
 				enforcePerClientResources: false,
 				allowDynamicClientRegistration: options.allowDynamicRegistration ?? false,

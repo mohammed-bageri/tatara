@@ -149,6 +149,18 @@ it("ends calls and renewal at once, for this company only, and nothing old comes
 	acme = again;
 });
 
+it("ends a sign-in whose code was not used yet", async () => {
+	const codes = () => app.db.verification?.filter((v) => String(v.value).includes("code"));
+	const before = codes()?.length ?? 0;
+	await expect(app.connect("acme", { clientId: acme.clientId, keepCode: true })).rejects.toThrow(
+		"code kept",
+	);
+	expect(codes()).toHaveLength(before + 1);
+	const [mine] = await list("sara");
+	await ask("DELETE", `/${mine?.id}`, "sara");
+	expect(codes()).toHaveLength(before);
+});
+
 it("lets an admin end another person's", async () => {
 	const [omarsOne] = await list("omar");
 	expect((await ask("DELETE", `/org/${omarsOne?.id}`, "sara")).status).toBe(204);

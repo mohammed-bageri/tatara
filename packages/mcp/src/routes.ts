@@ -4,7 +4,7 @@ import { createMcpHandler } from "@modelcontextprotocol/server";
 import { isBannedNow, type Principal, type SessionAuth, userPrincipal } from "@tatara/auth";
 import type { CoreLogger } from "@tatara/core";
 import { parseUserOutput } from "better-auth/db";
-import type { Context, Hono } from "hono";
+import type { Context, Env, Hono } from "hono";
 import { type McpAuthOptions, ORG_CLAIM } from "./auth.ts";
 import { type Adapter, addresses, findOrg, type McpAuthInstance } from "./orgs.ts";
 import { type McpServerOptions, serverFactory } from "./server.ts";
@@ -20,13 +20,20 @@ const PROTECTED = "/.well-known/oauth-protected-resource";
 
 export function createMcp(options: CreateMcpOptions): {
 	/** Adds the MCP address and the sign-in information at the root of the app's web address */
-	mount(app: Pick<Hono, "all" | "get">): void;
+	mount<E extends Env>(app: Hono<E>): void;
 } {
 	const { auth, authOptions, logger } = options;
 	const { mode } = authOptions.orgs;
 	const address = addresses(authOptions.appUrl);
 	const origin = authOptions.appUrl.replace(/\/+$/, "");
 	const issuer = `${origin}${authOptions.authPath ?? "/api/auth"}`;
+	for (const { name, permission } of options.runner.tools) {
+		if (permission !== null && !authOptions.scopes.includes(permission)) {
+			throw new Error(
+				`@tatara/mcp: "${name}" needs "${permission}", which is not in the scopes given to mcpAuth`,
+			);
+		}
+	}
 	const makeServer = serverFactory(options);
 	const adapterOf = async () => ((await auth.$context) as { adapter: Adapter }).adapter;
 

@@ -93,6 +93,8 @@ interface SignInOptions {
 	clientId?: string;
 	/** Runs on the permission page, before "Allow" */
 	atConsent?: (query: string) => Promise<void>;
+	/** Stops with the sign-in code unused */
+	keepCode?: boolean;
 	/** What the permission page sends besides the answer */
 	consentBody?: Row;
 }
@@ -105,6 +107,7 @@ export async function startApp(
 		authOptions: McpAuthOptions,
 	) => void,
 	allowDynamicRegistration = true,
+	scopes = ["note:read", "note:create"],
 ) {
 	const port = await freePort();
 	const url = `http://localhost:${port}`;
@@ -121,7 +124,7 @@ export async function startApp(
 	const authOptions: McpAuthOptions = {
 		appUrl: url,
 		pages: { signIn: "/login", consent: "/consent", pickOrg: "/pick" },
-		scopes: ["note:read", "note:create"],
+		scopes,
 		orgs,
 		allowDynamicRegistration,
 	};
@@ -158,7 +161,7 @@ export async function startApp(
 		name: "notes",
 		version: "1.0.0",
 		logger,
-	}).mount(app as never);
+	}).mount(app);
 	app.all("/api/auth/*", (c) => instance.handleRequest(c));
 	app.get("/api/me", instance.attachPrincipal, requireAuth(), (c) =>
 		c.json({ id: currentPrincipal(c as never).userId }),
@@ -291,7 +294,9 @@ export async function startApp(
 		});
 		if (!to) throw new Error("the server asked for no sign-in");
 		if (o.scope) to.searchParams.set("scope", o.scope);
-		await first.finishAuth((await approve(to, o)).searchParams);
+		const back = await approve(to, o);
+		if (o.keepCode) throw new Error("code kept");
+		await first.finishAuth(back.searchParams);
 		const client = new Client({ name: "test", version: "1" });
 		await client.connect(transport());
 		return {

@@ -100,6 +100,19 @@ describe("one address per company", () => {
 		expect(await tools(c)).toEqual(["list_notes"]);
 	});
 
+	it("lets nobody connect an AI product as someone they impersonate", async () => {
+		await app.addPerson("imp");
+		app.addMember("imp", "acme");
+		const c = await app.connect("acme", { as: "imp" });
+		const session = app.db.session?.find((s) => s.userId === app.users.imp);
+		(session as Record<string, unknown>).impersonatedBy = app.users.sara;
+		await expect(app.connect("acme", { as: "imp" })).rejects.toThrow(/impersonat/);
+		// permission given earlier must not be a way in either
+		await expect(app.connect("acme", { as: "imp", clientId: c.clientId })).rejects.toThrow(
+			/impersonat/,
+		);
+	});
+
 	it("refuses a sign-in link that names two companies", async () => {
 		const consents = app.db.oauthConsent?.length;
 		await expect(
@@ -173,6 +186,12 @@ describe("one address per company", () => {
 				expect.stringContaining("resource_metadata="),
 			]);
 		},
+	);
+});
+
+it("says at start which permission sign-in doesn't know", async () => {
+	await expect(startApp({ mode: "none" }, undefined, true, ["note:read"])).rejects.toThrow(
+		/create_note.*note:create/,
 	);
 });
 
