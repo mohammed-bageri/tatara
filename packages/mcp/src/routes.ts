@@ -145,7 +145,6 @@ export function createMcp(options: CreateMcpOptions): {
 				data: {
 					identifier: resource,
 					name: resource,
-					// always set: Prisma on Postgres refuses to leave a list out
 					allowedScopes,
 					disabled: false,
 					createdAt: now,
