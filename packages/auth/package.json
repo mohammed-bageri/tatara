@@ -35,7 +35,7 @@
 		"@tatara/core": "^0.3.0"
 	},
 	"devDependencies": {
-		"better-auth": "^1.7.30",
+		"better-auth": "^1.7.32",
 		"hono": "^5.0.3",
 		"@hono/zod-openapi": "^1.6.4",
 		"@tatara/http": "workspace:^",
