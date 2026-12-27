@@ -46,6 +46,8 @@ export interface McpCall {
 	callId: string;
 	signal?: AbortSignal;
 	progress?(message: string): void;
+	/** Asked before a destructive tool runs, with the checked input it will run with */
+	confirm?(tool: McpTool, input: unknown): Promise<boolean>;
 }
 
 export interface ToolRunner {
@@ -195,6 +197,9 @@ export function createToolRunner(options: ToolRunnerOptions): ToolRunner {
 		if (!parsed.success) {
 			const wrong = parsed.error.issues.map((i) => `${i.path.join(".") || "input"}: ${i.message}`);
 			return failed("INVALID_INPUT", wrong.slice(0, 10).join("\n"));
+		}
+		if (tool.effect === "destructive" && call.confirm && !(await call.confirm(tool, parsed.data))) {
+			return failed("DECLINED", "The person said no. Don't try this again unless they ask.");
 		}
 		if (call.signal?.aborted) return failed("CANCELLED", "The call was cancelled.");
 		const result = await execute(tool, parsed.data, call);

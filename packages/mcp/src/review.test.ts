@@ -123,3 +123,18 @@ it("revives nothing when a renewal was under way during the disconnect", async (
 		await app.close();
 	}
 });
+
+it("shows the person exactly what will run, and asks nothing about a wrong request", async () => {
+	const { runner, ran } = setup({
+		effect: "destructive",
+		input: z.object({ id: z.string().trim(), all: z.boolean().default(true) }),
+	});
+	const confirm = vi.fn(async (_tool: unknown, _input: unknown) => true);
+	const [tool] = await toAITools(runner, person, { confirm });
+	const context = { toolCallId: "1", signal: new AbortController().signal };
+	await tool?.execute?.({ id: " 7 ", note: "harmless" }, context);
+	expect(confirm.mock.calls[0]?.[1]).toEqual({ id: "7", all: true });
+	expect(ran).toHaveBeenCalledWith({ id: "7", all: true });
+	await expect(tool?.execute?.({ id: 7 }, context)).rejects.toThrow("id");
+	expect(confirm).toHaveBeenCalledTimes(1);
+});

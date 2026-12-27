@@ -33,10 +33,7 @@ export async function toAITools(
 		// takes longer
 		timeoutMs: (tool.timeoutMs ?? 30_000) + (tool.effect === "destructive" ? 300_000 : 1_000),
 		async execute(input, { signal }) {
-			if (tool.effect === "destructive" && !(await confirm?.(tool, input))) {
-				throw new Error("The person said no. Don't try this again unless they ask.");
-			}
-			const call = { principal, clientId: null, callId: randomUUID(), signal };
+			const call = { principal, clientId: null, callId: randomUUID(), signal, confirm };
 			const result = await runner.run(tool.name, input, call);
 			if (!result.ok) throw new Error(result.text);
 			return result.data;
