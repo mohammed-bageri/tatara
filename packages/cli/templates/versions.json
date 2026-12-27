@@ -57,6 +57,7 @@
   "@tatara/temporal": "0.1.3",
   "@tatara/events": "0.5.1",
   "@tatara/ai": "0.5.0",
+  "@tatara/mcp": "0.0.0",
   "@google/genai": "3.10.0",
   "openai": "7.76.0",
   "@tatara/cache": "0.3.1",
