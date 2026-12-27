@@ -26,7 +26,8 @@
 	"files": [
 		"dist",
 		"src",
-		"!src/**/*.test.ts"
+		"!src/**/*.test.ts",
+		"!src/test-app.ts"
 	],
 	"engines": {
 		"node": ">=24"
@@ -87,5 +88,16 @@
 	"homepage": "https://github.com/mohammed-bageri/tatara#readme",
 	"bugs": {
 		"url": "https://github.com/mohammed-bageri/tatara/issues"
+	},
+	"tatara": {
+		"commands": [
+			{
+				"import": "@tatara/mcp/commands",
+				"factory": "mcpCommands",
+				"args": {
+					"mcpTools": "#generated/mcpTools"
+				}
+			}
+		]
 	}
 }
