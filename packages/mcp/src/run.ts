@@ -183,13 +183,16 @@ export function createToolRunner(options: ToolRunnerOptions): ToolRunner {
 			return failed("RATE_LIMITED", "Too many calls. Wait a minute and try again.");
 		}
 		const tool = byName.get(name);
-		// a forbidden tool answers like a missing one, so nobody learns what they may not use
-		if (!tool || !(await allowed(tool, call.principal))) {
-			return failed("UNKNOWN_TOOL", `There is no tool called "${name}".`);
-		}
-		if (!(await included(tool, call.principal))) {
+		const missing = failed("UNKNOWN_TOOL", `There is no tool called "${name}".`);
+		if (!tool) return missing;
+		const refusal = async () => {
+			// a forbidden tool answers like a missing one, so nobody learns what they may not use
+			if (!(await allowed(tool, call.principal))) return missing;
+			if (await included(tool, call.principal)) return null;
 			return failed("FEATURE_NOT_INCLUDED", "Your organisation's plan does not include this.");
-		}
+		};
+		const refused = await refusal();
+		if (refused) return refused;
 		if (bytes(JSON.stringify(input ?? {})) > limits.inputBytes) {
 			return failed("INPUT_TOO_LARGE", "The request is too large. Send less at a time.");
 		}
@@ -198,8 +201,13 @@ export function createToolRunner(options: ToolRunnerOptions): ToolRunner {
 			const wrong = parsed.error.issues.map((i) => `${i.path.join(".") || "input"}: ${i.message}`);
 			return failed("INVALID_INPUT", wrong.slice(0, 10).join("\n"));
 		}
-		if (tool.effect === "destructive" && call.confirm && !(await call.confirm(tool, parsed.data))) {
-			return failed("DECLINED", "The person said no. Don't try this again unless they ask.");
+		if (tool.effect === "destructive" && call.confirm) {
+			if (!(await call.confirm(tool, parsed.data))) {
+				return failed("DECLINED", "The person said no. Don't try this again unless they ask.");
+			}
+			// answering can take minutes, and access may have ended meanwhile
+			const refusedNow = await refusal();
+			if (refusedNow) return refusedNow;
 		}
 		if (call.signal?.aborted) return failed("CANCELLED", "The call was cancelled.");
 		const result = await execute(tool, parsed.data, call);

@@ -138,3 +138,21 @@ it("shows the person exactly what will run, and asks nothing about a wrong reque
 	await expect(tool?.execute?.({ id: 7 }, context)).rejects.toThrow("id");
 	expect(confirm).toHaveBeenCalledTimes(1);
 });
+
+it.each(["role", "plan"])("checks the %s again after the person answered", async (lost) => {
+	const has = { role: true, plan: true };
+	const { runner, ran } = setup(
+		{ effect: "destructive", permission: "note:delete", feature: "gold" },
+		{ can: async () => has.role, hasFeature: async () => has.plan },
+	);
+	const confirm = async () => {
+		has[lost as keyof typeof has] = false;
+		return true;
+	};
+	const answer = await runner.run("one", {}, { ...call, confirm });
+	expect(answer).toMatchObject({
+		ok: false,
+		code: lost === "role" ? "UNKNOWN_TOOL" : "FEATURE_NOT_INCLUDED",
+	});
+	expect(ran).not.toHaveBeenCalled();
+});
