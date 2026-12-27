@@ -26,7 +26,11 @@ export interface Adapter {
 		limit?: number;
 		sortBy?: { field: string; direction: "asc" | "desc" };
 	}): Promise<T[]>;
-	create<T extends Record<string, unknown>>(q: { model: string; data: T }): Promise<unknown>;
+	create<T extends Record<string, unknown>>(q: {
+		model: string;
+		data: T;
+		forceAllowId?: boolean;
+	}): Promise<unknown>;
 	update<T>(q: {
 		model: string;
 		where: Where[];

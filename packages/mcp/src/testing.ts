@@ -35,6 +35,16 @@ export interface SignInTestOptions {
 	slug?: string;
 }
 
+const signingKeys = new WeakMap<object, Record<string, unknown>[]>();
+/** Tests empty the database, but Better Auth looks for new keys only so often: put the first ones back. */
+async function keepSigningKeys(auth: object, adapter: Adapter) {
+	const stored = await adapter.findMany<Record<string, unknown>>({ model: "jwks", where: [] });
+	if (stored.length) return void signingKeys.set(auth, stored);
+	for (const data of signingKeys.get(auth) ?? []) {
+		await adapter.create({ model: "jwks", data, forceAllowId: true });
+	}
+}
+
 /** Connects as an AI product does: sign-in, the person's yes, then the official client. */
 export async function connectThroughSignIn(
 	o: SignInTestOptions,
@@ -58,6 +68,7 @@ export async function connectThroughSignIn(
 	const clientId = `test-${crypto.randomUUID()}`;
 	const redirectUrl = "http://localhost:4999/callback";
 	const { adapter } = (await o.auth.$context) as { adapter: Adapter };
+	await keepSigningKeys(o.auth, adapter);
 	await adapter.create({
 		model: "oauthClient",
 		data: {
@@ -124,5 +135,6 @@ export async function connectThroughSignIn(
 
 	const client = new Client({ name: "test", version: "1" });
 	await client.connect(transport());
+	await keepSigningKeys(o.auth, adapter);
 	return { client, accessToken: tokens?.access_token ?? "", clientId };
 }

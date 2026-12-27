@@ -326,6 +326,7 @@ export async function startApp(
 	return {
 		url,
 		db,
+		authOptions,
 		auth: instance.auth,
 		writes,
 		calls,
