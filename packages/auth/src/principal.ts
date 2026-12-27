@@ -17,6 +17,11 @@ export interface Principal {
 	 */
 	scopes?: string[];
 	/**
+	 * The most this credential may use, as `resource:action[:scope]` (an AI product acting for a
+	 * person). Authz allows what the caller's permissions and this list both allow.
+	 */
+	limit?: string[];
+	/**
 	 * The identity's attributes. For session principals: user fields (email, name, app-specific fields)
 	 * plus `session: { id, impersonatedBy, expiresAt }` for binding realtime resources and detecting
 	 * staff impersonation. For token principals: the token's claims.

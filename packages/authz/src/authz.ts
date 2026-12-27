@@ -36,6 +36,7 @@ import {
 type Who = Pick<Principal, "userId" | "orgId" | "roles"> & {
 	orgRole?: string | null;
 	scopes?: string[];
+	limit?: string[];
 };
 
 // Re-exported for backward compatibility
@@ -124,6 +125,9 @@ export function orgOf(principal: Pick<Principal, "orgId">): string {
 	return principal.orgId;
 }
 
+const narrower = (a: Scope | null, b: Scope | null): Scope | null =>
+	a === null || b === null ? null : SCOPE_RANK[a] < SCOPE_RANK[b] ? a : b;
+
 /** Pure check against a resolved set: deny wins; scoped checks honour org > team > own. */
 export function allows(
 	permissions: EffectivePermissions,
@@ -189,9 +193,26 @@ export function createAuthz<K extends string = string>(options: AuthzOptions) {
 
 	/**
 	 * Effective permissions = grants of the member's roles (assigned in the org, plus built-in
-	 * roles implied by the identity provider) + active grant overlays − active deny overlays.
+	 * roles implied by the identity provider) + active grant overlays − active deny overlays,
+	 * narrowed to the principal's `limit`.
 	 */
 	async function effectivePermissions(principal: Who): Promise<EffectivePermissions> {
+		const held = await heldPermissions(principal);
+		if (!principal.limit) return held;
+		const limit = scopeGrants(principal.limit);
+		// denied grants go first: narrowing one would give it a key its denial no longer matches
+		const live = held.grants.filter(
+			(g) => !held.denies.has(grantKey(g)) && !held.denies.has(`${g.resource}:${g.action}:*`),
+		);
+		const grants = live.flatMap((g) =>
+			limit
+				.filter((l) => l.resource === g.resource && l.action === g.action)
+				.map((l) => ({ ...g, scope: narrower(g.scope, l.scope) })),
+		);
+		return { ...held, grants };
+	}
+
+	async function heldPermissions(principal: Who): Promise<EffectivePermissions> {
 		const orgId = orgFor(principal);
 		// a credential limited to scopes (an API key) holds exactly those, never roles or overlays
 		if (principal.scopes)
