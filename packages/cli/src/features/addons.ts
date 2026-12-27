@@ -50,6 +50,19 @@ export const authz: Feature = {
 			content: 'singleTenant: "default",',
 		},
 		{
+			// a role taken away stops working in every process
+			file: "src/modules/authz/services/authz.ts",
+			slot: "imports",
+			when: ["cache"],
+			content: 'import { cache } from "#core/cache/index";',
+		},
+		{
+			file: "src/modules/authz/services/authz.ts",
+			slot: "options",
+			when: ["cache"],
+			content: "sharedCache: cache,",
+		},
+		{
 			// each request names the org it acts in
 			file: "src/modules/authz/routes/authorization.routes.ts",
 			slot: "route-options",
@@ -1563,7 +1576,8 @@ const MCP_AGENTS = `## AI products (MCP)
   \`tatara sync\` lists them in \`src/generated/mcpTools.ts\`. \`execute\` calls the module's service, never the
   database. Give each a \`permission\` and an \`effect\` (read, write, destructive), and add the permission to
   \`scopes\` in sign-in.ts: the app doesn't start without it.
-- An AI product may send the same write twice. Store \`repeatKey\` with a unique index where that matters.
+- An AI product may send the same write twice. Where that matters, store \`repeatKey\` with a unique index and
+  look for \`repeatKey\` and \`previousRepeatKey\` first.
 - Tools for an assistant inside the app: \`toAITools(toolRunner, principal, { confirm })\` from \`@tatara/mcp/ai\`.
   Destructive tools are left out unless \`confirm\` asks the person.
 - The frontend needs the pages in \`MCP_SIGN_IN_URL\` and \`MCP_CONSENT_URL\`. The permission page posts its query
@@ -1578,7 +1592,8 @@ const MCP_ORGS_AGENTS = `- A connection is for one organization. People pick it 
 const MCP_NO_AUTHZ_AGENTS = `- Without the authz add-on only tools with \`permission: null\` run; fill in \`can\` in
   \`src/modules/mcp/services/mcp.ts\` to use permissions.
 `;
-const MCP_NO_CACHE_AGENTS = `- Call limits are counted in each process. Add the cache add-on before running more than one.
+const MCP_NO_CACHE_AGENTS = `- Call limits are counted in each process, and a role taken away can work for 30 seconds more in the others.
+  Add the cache add-on before running more than one.
 `;
 
 const MCP_SERVICE = "src/modules/mcp/services/mcp.ts";
@@ -1742,8 +1757,17 @@ export const mcp: Feature = {
 		{
 			file: MCP_SERVICE,
 			slot: "options",
+			when: ["entitlements", "auth-orgs"],
+			content:
+				"hasFeature: async (orgId, feature) =>\n\torgId !== null && hasFeature(orgId, feature as FeatureKey),",
+		},
+		{
+			file: MCP_SERVICE,
+			slot: "options",
 			when: ["entitlements"],
-			content: "hasFeature: (orgId, feature) => hasFeature(orgId, feature as FeatureKey),",
+			unless: ["auth-orgs"],
+			content:
+				'hasFeature: (orgId, feature) => hasFeature(orgId ?? "default", feature as FeatureKey),',
 		},
 		{
 			file: MCP_SERVICE,

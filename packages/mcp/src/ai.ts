@@ -2,6 +2,7 @@
 import { randomUUID } from "node:crypto";
 import type { AITool } from "@tatara/ai";
 import type { Principal } from "@tatara/auth";
+import { z } from "zod";
 import type { McpTool } from "./define.ts";
 import type { ToolRunner } from "./run.ts";
 
@@ -25,7 +26,9 @@ export async function toAITools(
 	return offered.map((tool) => ({
 		name: tool.name,
 		description: tool.description,
-		parameters: tool.input,
+		// the runner checks the input itself; checking twice breaks a schema that transforms it
+		parameters: z.unknown(),
+		jsonSchema: z.toJSONSchema(tool.input, { io: "input" }) as Record<string, unknown>,
 		// the runner stops the tool itself, and says so in words the model can use; a person answering
 		// takes longer
 		timeoutMs: (tool.timeoutMs ?? 30_000) + (tool.effect === "destructive" ? 300_000 : 1_000),

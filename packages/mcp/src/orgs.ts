@@ -90,3 +90,7 @@ export async function requestedAddress(): Promise<string | null> {
 	const state = await getOAuthProviderState();
 	return oneAddress(new URLSearchParams(state?.query ?? "").getAll("resource"));
 }
+export async function requestedClient(): Promise<string | null> {
+	const state = await getOAuthProviderState();
+	return new URLSearchParams(state?.query ?? "").get("client_id");
+}

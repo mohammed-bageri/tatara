@@ -12,10 +12,12 @@ export interface McpContext<I> {
 	/** Unique per call */
 	callId: string;
 	/**
-	 * The same for the same person, app and input within 10 minutes. AI products repeat a call whose
+	 * The same for the same person, app and input for up to 10 minutes. AI products repeat a call whose
 	 * answer they lost: store it with a unique index to make a repeat harmless.
 	 */
 	repeatKey: string;
+	/** `repeatKey` of the 10 minutes before: look for it first, as a repeat can come just after a change */
+	previousRepeatKey: string;
 }
 
 /** Something an AI product can do in the app, as the person who connected it. */
@@ -64,6 +66,12 @@ export function checkTools(tools: readonly McpTool[]): Map<string, McpTool> {
 		if (tool.permission === undefined) {
 			throw new Error(
 				`@tatara/mcp: "${tool.name}" needs a permission; write null to let any signed-in person use it`,
+			);
+		}
+		// `can` answers for the permission alone; a scope is the service's to check
+		if (tool.permission !== null && tool.permission.split(":").length > 2) {
+			throw new Error(
+				`@tatara/mcp: "${tool.name}" needs a permission without a scope, not "${tool.permission}"; check the scope in its service`,
 			);
 		}
 		byName.set(tool.name, tool);

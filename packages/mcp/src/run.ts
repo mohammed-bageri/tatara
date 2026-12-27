@@ -23,8 +23,8 @@ export interface McpWrite {
 export interface ToolRunnerOptions {
 	tools: readonly McpTool[];
 	can(principal: Principal, permission: string): Promise<boolean>;
-	/** Without it, tools with a `feature` are closed */
-	hasFeature?(orgId: string, feature: string): Promise<boolean>;
+	/** Without it, tools with a `feature` are closed. `orgId` is null in apps without organisations */
+	hasFeature?(orgId: string | null, feature: string): Promise<boolean>;
 	/** Share one between processes; the default counts in this one only */
 	counter?: RateLimitCounter;
 	limits?: {
@@ -84,12 +84,14 @@ function canonical(value: unknown): string {
 	);
 }
 
-export function repeatKeyFor(call: McpCall, tool: string, input: unknown, now = Date.now()) {
+export function repeatKeysFor(call: McpCall, tool: string, input: unknown, now = Date.now()) {
 	const { userId, orgId } = call.principal;
 	const window = Math.floor(now / REPEAT_WINDOW_MS);
-	return createHash("sha256")
-		.update(canonical([call.clientId, userId, orgId, tool, window, input]))
-		.digest("base64url");
+	const keyIn = (w: number) =>
+		createHash("sha256")
+			.update(canonical([call.clientId, userId, orgId, tool, w, input]))
+			.digest("base64url");
+	return { repeatKey: keyIn(window), previousRepeatKey: keyIn(window - 1) };
 }
 
 const failed = (code: string, text: string): McpResult => ({ ok: false, code, text });
@@ -112,9 +114,7 @@ export function createToolRunner(options: ToolRunnerOptions): ToolRunner {
 		tool.permission === null || (await options.can(principal, tool.permission));
 	const included = async (tool: McpTool, principal: Principal) =>
 		tool.feature === undefined ||
-		(principal.orgId !== null &&
-			options.hasFeature !== undefined &&
-			(await options.hasFeature(principal.orgId, tool.feature)));
+		(options.hasFeature !== undefined && (await options.hasFeature(principal.orgId, tool.feature)));
 
 	async function overLimit({ userId, orgId }: Principal): Promise<boolean> {
 		const count = async (key: string, max: number) =>
@@ -150,7 +150,7 @@ export function createToolRunner(options: ToolRunnerOptions): ToolRunner {
 					signal,
 					progress: (message) => call.progress?.(message),
 					callId: call.callId,
-					repeatKey: repeatKeyFor(call, tool.name, input),
+					...repeatKeysFor(call, tool.name, input),
 				}),
 			);
 			const answer = await Promise.race([work, stopped]);
@@ -196,6 +196,7 @@ export function createToolRunner(options: ToolRunnerOptions): ToolRunner {
 			const wrong = parsed.error.issues.map((i) => `${i.path.join(".") || "input"}: ${i.message}`);
 			return failed("INVALID_INPUT", wrong.slice(0, 10).join("\n"));
 		}
+		if (call.signal?.aborted) return failed("CANCELLED", "The call was cancelled.");
 		const result = await execute(tool, parsed.data, call);
 		if (tool.effect !== "read") {
 			const write: McpWrite = {
@@ -222,7 +223,10 @@ export function createToolRunner(options: ToolRunnerOptions): ToolRunner {
 				options.tools.map(
 					async (tool) => (await allowed(tool, principal)) && (await included(tool, principal)),
 				),
-			);
+			).catch((err) => {
+				logger.error({ err }, "mcp tools could not be listed");
+				throw new Error("Something went wrong. Try again.");
+			});
 			return options.tools.filter((_, i) => checks[i]);
 		},
 		run: (name, input, call) =>

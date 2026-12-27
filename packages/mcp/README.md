@@ -30,7 +30,10 @@ On every call the runner checks the call limit, permission, plan feature, input 
 - Limits: 60 calls a minute for each person, 600 for each organization, 1 MB in, 200 KB out, 30 seconds.
 - `onWrite` records every write that ran, whether it worked or not.
 - AI products repeat a call when they lose its answer. `repeatKey` is the same for the same person, app and
-  input for 10 minutes: store it with a unique index if a second write would hurt.
+  input for up to 10 minutes. If a second write would hurt, store it with a unique index, and look for
+  `repeatKey` and `previousRepeatKey` before writing.
+- A role taken away stops the next call in the same process. With several processes, add the `cache` add-on:
+  others follow within a second, instead of 30.
 
 ## Organizations
 
@@ -79,7 +82,7 @@ the same under `/api/connections/org`. Disconnecting ends calls and renewal at o
 - **Claude**: Settings, Connectors, Add custom connector, then the address.
 - **ChatGPT**: turn on developer mode in the connector settings, then add the address.
 
-Both need a public HTTPS address. They identify themselves with a published web address (CIMD). An AI product
+Both need a public HTTPS address. Their documentation says they identify themselves with a published web address (CIMD). An AI product
 without one needs `MCP_ALLOW_DYNAMIC_REGISTRATION=true`, which lets any program register.
 
 ## An assistant inside your app

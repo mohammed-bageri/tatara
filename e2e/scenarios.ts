@@ -266,7 +266,7 @@ export const SCENARIOS: Scenario[] = [
 			database: "mysql",
 			auth: "better-auth",
 			authMethods: ["email-otp"],
-			addons: ["mcp"],
+			addons: orm === "drizzle" ? ["authz", "cache", "entitlements", "mcp"] : ["mcp"],
 			pm: "pnpm",
 		}),
 	),

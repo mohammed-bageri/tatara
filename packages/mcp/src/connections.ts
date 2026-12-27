@@ -1,6 +1,7 @@
 /** The AI products people connected: what a sign-in asks for, the list, and ending one. */
 import { verifyOAuthQueryParams } from "@better-auth/oauth-provider";
 import type { Principal } from "@tatara/auth";
+import { endAccess, heldBy } from "./access.ts";
 import type { McpAuthOptions } from "./auth.ts";
 import {
 	type Adapter,
@@ -109,30 +110,6 @@ export function createConnections(options: {
 		}));
 	}
 
-	/** Sign-in codes given but not used yet; Better Auth keeps them as JSON for two minutes. */
-	async function removeCodes(db: Adapter, { userId, clientId }: Connection, orgId: string | null) {
-		const rows = await db.findMany<{ id: string; value: string }>({
-			model: "verification",
-			where: [
-				{ field: "value", operator: "contains", value: `"userId":"${userId}"` },
-				{ field: "expiresAt", operator: "gt", value: new Date() },
-			],
-			limit: 1000,
-		});
-		for (const { id, value } of rows) {
-			const code = JSON.parse(value) as {
-				type?: string;
-				referenceId?: string;
-				query?: { client_id?: string };
-			};
-			const ours =
-				code.type === "authorization_code" &&
-				code.query?.client_id === clientId &&
-				(code.referenceId ?? null) === orgId;
-			if (ours) await db.deleteMany({ model: "verification", where: [{ field: "id", value: id }] });
-		}
-	}
-
 	return {
 		async list(orgId, userId) {
 			return find((await context()).adapter, [
@@ -151,17 +128,11 @@ export function createConnections(options: {
 				...(userId ? [{ field: "userId", value: userId }] : []),
 			]);
 			if (!connection) return null;
-			const where = [
-				{ field: "clientId", value: connection.clientId },
-				{ field: "userId", value: connection.userId },
-				{ field: "referenceId", value: orgId },
-			];
+			const held = { clientId: connection.clientId, userId: connection.userId, orgId };
 			const remove = async (db: Adapter) => {
-				await removeCodes(db, connection, orgId);
+				await endAccess(db, held);
 				// the consent goes last: if this fails half-way the connection is still listed, to end again
-				for (const model of ["oauthRefreshToken", "oauthAccessToken", "oauthConsent"]) {
-					await db.deleteMany({ model, where });
-				}
+				await db.deleteMany({ model: "oauthConsent", where: heldBy(held) });
 			};
 			await (adapter.transaction ? adapter.transaction(remove) : remove(adapter));
 			return connection;

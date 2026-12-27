@@ -5,6 +5,7 @@ import { mcp } from "@better-auth/mcp";
 import type { BetterAuthPlugin } from "better-auth";
 import { APIError, createAuthMiddleware, getSessionFromCtx } from "better-auth/api";
 import { jwt } from "better-auth/plugins";
+import { endAccess, heldBy } from "./access.ts";
 import {
 	type Adapter,
 	addresses,
@@ -13,6 +14,7 @@ import {
 	type McpOrgs,
 	oneAddress,
 	requestedAddress,
+	requestedClient,
 } from "./orgs.ts";
 
 export const ORG_CLAIM = "https://tatara.dev/org";
@@ -116,14 +118,20 @@ export function mcpAuth(options: McpAuthOptions): {
 						if (mode !== "address" && resource !== address.one) {
 							throw refuse("invalid_target", "This sign-in is for another address.");
 						}
-						if (mode === "none") return;
 						const session = await getSessionFromCtx(ctx);
 						const orgId = await requestedOrg(session?.user, session?.session);
-						if (!orgId) throw refuse("not_a_member", "You don't belong to this organisation.");
+						if (mode !== "none" && !orgId)
+							throw refuse("not_a_member", "You don't belong to this organisation.");
 						// the active organisation can change in another tab after the page was shown
 						if (mode === "pick" && ctx.body?.organizationId !== orgId) {
 							throw refuse("organization_changed", "Your organisation changed. Connect again.");
 						}
+						// a renewal under way during a disconnect leaves a token behind; a new yes must not revive it
+						const clientId = await requestedClient();
+						if (!clientId || !session) return;
+						const held = { clientId, userId: session.user.id, orgId: orgId ?? null };
+						const consent = await db().findOne({ model: "oauthConsent", where: heldBy(held) });
+						if (!consent) await endAccess(db(), held);
 					}),
 				},
 			],
