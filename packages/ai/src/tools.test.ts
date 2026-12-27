@@ -177,6 +177,59 @@ describe("runTools", () => {
 	});
 });
 
+describe("runTools events", () => {
+	const wait = (name: string, ms: number) =>
+		defineTool({
+			name,
+			parameters: z.object({}),
+			execute: () => new Promise((ok) => setTimeout(() => ok(name), ms)),
+		});
+	const both = {
+		text: "Looking.",
+		toolCalls: ["slow", "quick"].map((name) => ({ id: name, name, arguments: {} })),
+	};
+
+	it("reports each step as it happens", async () => {
+		const { ai, provider } = createFakeAI({
+			rules: [{ match: afterTool, reply: "done" }],
+			fallback: both,
+		});
+		const seen: string[] = [];
+		await ai.runTools("go", {
+			tools: [wait("slow", 40), wait("quick", 1)],
+			onEvent: (e) =>
+				seen.push(
+					`${e.type}:${e.step}:${e.type === "text" ? e.text : e.type === "tool-start" ? e.call.name : e.result.call.name}`,
+				),
+		});
+		expect(seen).toEqual([
+			"text:1:Looking.",
+			"tool-start:1:slow",
+			"tool-start:1:quick",
+			"tool-end:1:quick",
+			"tool-end:1:slow",
+			"text:2:done",
+		]);
+		expect(provider.calls[0]).not.toHaveProperty("onEvent");
+	});
+
+	it("goes on when a listener throws or rejects", async () => {
+		const { ai } = createFakeAI({
+			rules: [{ match: afterTool, reply: "done" }],
+			fallback: both,
+		});
+		const tools = [wait("slow", 1), wait("quick", 1)];
+		const thrown = await ai.runTools("go", {
+			tools,
+			onEvent: () => {
+				throw new Error("no");
+			},
+		});
+		const rejected = await ai.runTools("go", { tools, onEvent: async () => Promise.reject("no") });
+		expect([thrown.text, rejected.text]).toEqual(["done", "done"]);
+	});
+});
+
 describe("providers: tool requests and replies", () => {
 	const history: AIRequest = {
 		prompt: "hot?",

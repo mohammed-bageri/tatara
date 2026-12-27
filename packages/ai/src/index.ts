@@ -52,6 +52,7 @@ export { type AIStream, type AIStreamResult, type SSEOptions, sseResponse } from
 export {
 	type AITool,
 	type AIToolContext,
+	type AIToolEvent,
 	type AIToolResult,
 	type AIToolStep,
 	defineTool,

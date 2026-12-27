@@ -73,6 +73,9 @@ const res = await ai.runTools("Is it hot in Riyadh?", { tools: [weather], maxSte
 res.text; res.steps; res.messages; res.usage; res.costUsd;
 ```
 
+`onEvent` reports the run as it happens, to show progress: `text`, `tool-start` and `tool-end`,
+each with its `step`.
+
 `generateText(prompt, { tools })` only returns the model's `toolCalls`, for your own loop; pass
 the turns back in `messages` (with `providerData`, which carries Gemini's thought signatures).
 OpenAI takes no tools with a file.
