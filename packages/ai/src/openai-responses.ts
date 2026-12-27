@@ -1,6 +1,6 @@
 /** OpenAI's Responses API: requests and replies. Its newer models take tools only here. */
 import type OpenAI from "openai";
-import { AIError } from "./errors.ts";
+import { AIError, type AIErrorCode } from "./errors.ts";
 import type { AIProviderResult, AIRequest, AIUsage } from "./types.ts";
 
 export type ResponseParams = OpenAI.Responses.ResponseCreateParamsNonStreaming;
@@ -58,7 +58,10 @@ export function responseUsage(u: OpenAIResponse["usage"]): AIUsage | undefined {
 }
 
 /** What a model itself writes; `providerData` can come back from a client, so nothing else is replayed. */
-const WRITTEN_BY_MODEL = new Set(["reasoning", "message", "function_call"]);
+function writtenByModel(item: Item | null): boolean {
+	if (item?.type === "message") return item.role === "assistant";
+	return item?.type === "reasoning" || item?.type === "function_call";
+}
 
 function inputItems(request: AIRequest): Item[] {
 	const items: Item[] = [
@@ -77,7 +80,7 @@ function inputItems(request: AIRequest): Item[] {
 		} else {
 			const own = (m.providerData as { openai?: Item[] } | undefined)?.openai;
 			if (Array.isArray(own)) {
-				items.push(...own.filter((item) => WRITTEN_BY_MODEL.has(String(item?.type))));
+				items.push(...own.filter(writtenByModel));
 				continue;
 			}
 			if (m.content) items.push({ role: "assistant", content: m.content });
@@ -127,19 +130,22 @@ export function responseParams(
 	return params;
 }
 
+const FAILURES: Record<string, [string, AIErrorCode]> = {
+	rate_limit_exceeded: [
+		"AI generation rate limit reached. Please try again in a moment.",
+		"QUOTA_EXCEEDED",
+	],
+	server_error: ["OpenAI is temporarily unavailable. Please try again later.", "MODEL_UNAVAILABLE"],
+};
+
 export function responseResult(response: OpenAIResponse, model: string): AIProviderResult {
 	const usage = responseUsage(response.usage);
 	if (response.status === "failed") {
-		const code = response.error?.code;
-		throw new AIError(
+		const [message, code] = FAILURES[response.error?.code ?? ""] ?? [
 			`AI generation failed: ${response.error?.message ?? "no reason given"}`,
-			code === "rate_limit_exceeded"
-				? "QUOTA_EXCEEDED"
-				: code === "server_error"
-					? "MODEL_UNAVAILABLE"
-					: "AI_ERROR",
-			{ usage },
-		);
+			"AI_ERROR",
+		];
+		throw new AIError(message, code, { usage, cause: response.error });
 	}
 	const incomplete = response.incomplete_details?.reason;
 	if (incomplete === "content_filter") throw new AIError(FILTERED, "SAFETY_FILTER", { usage });
