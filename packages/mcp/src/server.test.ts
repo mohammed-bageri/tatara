@@ -1,8 +1,8 @@
 import type { Principal } from "@tatara/auth";
 import { expect, it } from "vitest";
 import { z } from "zod";
+import { notes, startApp } from "../test/app.ts";
 import { createToolRunner, defineMcpTool } from "./index.ts";
-import { notes } from "./test-app.ts";
 import { connectTestClient } from "./testing.ts";
 
 const person: Principal = { userId: "sara", orgId: "acme", roles: [], kind: "user", claims: {} };
@@ -86,3 +86,29 @@ it("gives a failure as an answer the model can read", async () => {
 		content: [{ text: expect.stringContaining("no tool called") }],
 	});
 });
+
+it.each(["pick", "address"] as const)(
+	"%s: registers the address again when it is missing or its permissions changed",
+	async (mode) => {
+		const app = await startApp({ mode });
+		const slug = mode === "address" ? "acme" : undefined;
+		try {
+			await app.connect(slug);
+			const address = `${app.url}${slug ? `/c/${slug}` : ""}/mcp`;
+			const rows = () =>
+				(app.db.oauthResource as { identifier: string; allowedScopes: string[] }[]).filter(
+					(r) => r.identifier === address,
+				);
+			// as after a release that added a permission
+			for (const row of rows()) row.allowedScopes = ["offline_access", "note:read"];
+			expect((await app.connect(slug)).token).toBeTruthy();
+			expect(rows()[0]?.allowedScopes).toContain("note:create");
+			const at = app.db.oauthResource?.findIndex((r) => r.identifier === address) ?? -1;
+			app.db.oauthResource?.splice(at, 1);
+			expect((await app.connect(slug)).token).toBeTruthy();
+			expect(rows()).toHaveLength(1);
+		} finally {
+			await app.close();
+		}
+	},
+);

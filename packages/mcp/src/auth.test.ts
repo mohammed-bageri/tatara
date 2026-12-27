@@ -1,5 +1,5 @@
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
-import { type Connection, startApp, type TestApp } from "./test-app.ts";
+import { type Connection, startApp, type TestApp } from "../test/app.ts";
 
 let app: TestApp;
 beforeAll(async () => {

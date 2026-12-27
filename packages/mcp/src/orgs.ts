@@ -27,6 +27,11 @@ export interface Adapter {
 		sortBy?: { field: string; direction: "asc" | "desc" };
 	}): Promise<T[]>;
 	create<T extends Record<string, unknown>>(q: { model: string; data: T }): Promise<unknown>;
+	update<T>(q: {
+		model: string;
+		where: Where[];
+		update: Record<string, unknown>;
+	}): Promise<T | null>;
 	deleteMany(q: { model: string; where: Where[] }): Promise<number>;
 	transaction?<T>(run: (adapter: Adapter) => Promise<T>): Promise<T>;
 }

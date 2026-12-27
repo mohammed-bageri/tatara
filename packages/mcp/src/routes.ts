@@ -117,16 +117,28 @@ export function createMcp(options: CreateMcpOptions): {
 		return check(c.req.raw);
 	}
 
-	/** Better Auth only gives tokens for addresses it knows, so each organisation's is added once. */
+	const allowedScopes = ["offline_access", ...authOptions.scopes];
+	/** Better Auth only gives tokens for the addresses and permissions it has stored. */
 	async function remember(resource: string) {
 		const adapter = await adapterOf();
 		const known = () =>
-			adapter.findOne({
+			adapter.findOne<{ allowedScopes?: string[] | null }>({
 				model: "oauthResource",
 				where: [{ field: "identifier", value: resource }],
 			});
-		if (await known()) return;
 		const now = new Date();
+		const row = await known();
+		if (row) {
+			// a release changed the permissions
+			if (String(row.allowedScopes) !== String(allowedScopes)) {
+				await adapter.update({
+					model: "oauthResource",
+					where: [{ field: "identifier", value: resource }],
+					update: { allowedScopes, updatedAt: now },
+				});
+			}
+			return;
+		}
 		try {
 			await adapter.create({
 				model: "oauthResource",
@@ -134,7 +146,7 @@ export function createMcp(options: CreateMcpOptions): {
 					identifier: resource,
 					name: resource,
 					// always set: Prisma on Postgres refuses to leave a list out
-					allowedScopes: ["offline_access", ...authOptions.scopes],
+					allowedScopes,
 					disabled: false,
 					createdAt: now,
 					updatedAt: now,
@@ -166,7 +178,10 @@ export function createMcp(options: CreateMcpOptions): {
 					return org ? serve(c, address.of(org.slug), org.id) : c.notFound();
 				});
 			} else {
-				app.get(`${PROTECTED}/mcp`, (c) => auth.handler(c.req.raw));
+				app.get(`${PROTECTED}/mcp`, async (c) => {
+					await remember(address.one);
+					return auth.handler(c.req.raw);
+				});
 				app.all("/mcp", (c) => serve(c, address.one, null));
 			}
 			app.get("/.well-known/oauth-authorization-server/*", (c) => auth.handler(c.req.raw));

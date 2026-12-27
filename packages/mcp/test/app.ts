@@ -22,7 +22,7 @@ import {
 	type McpAuthOptions,
 	type McpWrite,
 	mcpAuth,
-} from "./index.ts";
+} from "../src/index.ts";
 
 type Row = Record<string, unknown>;
 export type Mode = McpAuthOptions["orgs"];

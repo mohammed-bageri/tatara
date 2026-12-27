@@ -66,6 +66,7 @@ export const ADDONS = [
 	"email",
 	"i18n",
 	"ai",
+	"mcp",
 ] as const;
 const PMS = ["pnpm", "npm", "bun"] as const;
 
@@ -191,6 +192,7 @@ async function prompt(name: string, flags: NewFlags): Promise<AppOptions> {
 		email: "Email",
 		i18n: "i18n",
 		ai: "AI (Gemini / OpenAI / Claude)",
+		mcp: "Claude, ChatGPT and other AI products connect to the app (MCP)",
 	};
 	const addons: Addon[] =
 		flags.addons !== undefined
@@ -206,7 +208,8 @@ async function prompt(name: string, flags: NewFlags): Promise<AppOptions> {
 										a === "api-keys" ||
 										a === "entitlements" ||
 										a === "audit" ||
-										a === "admin") &&
+										a === "admin" ||
+										a === "mcp") &&
 									auth === "none"
 								) && !(a === "events" && (orm !== "drizzle" || database !== "postgres")),
 						).map((value) => ({ value, label: labels[value] })),

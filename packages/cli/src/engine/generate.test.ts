@@ -399,3 +399,16 @@ describe("generated env.ts loads .env for tools run without --env-file", () => {
 		expect(probe({})).toBe("null");
 	});
 });
+
+it("lets every install script of the ai add-on run, or pnpm refuses the install", async () => {
+	const files = await renderApp({
+		name: "app",
+		orm: "none",
+		database: "none",
+		auth: "none",
+		authMethods: [],
+		addons: ["ai"],
+		packageManager: "pnpm",
+	});
+	expect(files.get("pnpm-workspace.yaml")).toMatch(/"?protobufjs"?: true/);
+});

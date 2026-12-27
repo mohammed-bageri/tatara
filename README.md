@@ -84,6 +84,7 @@ Add-ons, chosen when you create the app or later with `tatara add <add-on>`:
 | `email` | SMTP, with Mailpit locally |
 | `i18n` | Dictionaries, plurals and localized validation messages |
 | `ai` | Gemini, OpenAI and Claude behind one client, with fallback |
+| `mcp` | People use the app from Claude, ChatGPT and other AI products, with their own permissions |
 
 Non-interactive:
 

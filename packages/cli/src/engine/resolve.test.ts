@@ -28,6 +28,14 @@ describe("validateOptions", () => {
 			/needs an auth provider/,
 		],
 		[
+			{ auth: "none" as const, authMethods: [], addons: ["mcp" as const] },
+			/The mcp add-on needs an auth provider\./,
+		],
+		[
+			{ authMethods: ["keycloak" as const], addons: ["mcp" as const] },
+			/The mcp add-on does not support Keycloak sign-in yet\./,
+		],
+		[
 			{ auth: "none" as const, authMethods: [], addons: ["audit" as const] },
 			/audit add-on needs an auth provider/,
 		],

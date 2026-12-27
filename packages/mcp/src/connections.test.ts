@@ -2,8 +2,8 @@ import { currentPrincipal, requireAuth } from "@tatara/auth";
 import { ForbiddenError } from "@tatara/http";
 import { createMiddleware } from "hono/factory";
 import { afterAll, beforeAll, beforeEach, expect, it } from "vitest";
+import { type Connection as Connected, startApp, type TestApp } from "../test/app.ts";
 import { type Connection, connectionRoutes, createConnections } from "./index.ts";
-import { type Connection as Connected, startApp, type TestApp } from "./test-app.ts";
 
 let app: TestApp;
 let connections: ReturnType<typeof createConnections>;

@@ -1298,7 +1298,7 @@ export const ai: Feature = {
 	label: "AI (Gemini / OpenAI / Claude)",
 	dependencies: ["@tatara/ai", "@google/genai", "openai", "@anthropic-ai/sdk"],
 	// its preinstall script only echoes; pnpm refuses an unlisted one
-	allowBuilds: ["@google/genai"],
+	allowBuilds: ["@google/genai", "protobufjs"],
 	env: [
 		{
 			key: "AI_DEFAULT_PROVIDER",
@@ -1553,4 +1553,276 @@ export const deleteGuards: Feature = {
 		},
 	],
 	slots: [{ file: "AGENTS.md", slot: "sections", content: DELETE_GUARDS_AGENTS }],
+};
+
+const MCP_AGENTS = `## AI products (MCP)
+
+- People connect Claude, ChatGPT and other AI products to the app and use it with their own permissions.
+  The address is \`<APP_URL>/mcp\`; sign-in is Better Auth's, in \`src/modules/mcp/services/sign-in.ts\`.
+- A tool is \`src/modules/<module>/mcp-tools/<name>.ts\` exporting \`tool\` (\`defineMcpTool\` from \`@tatara/mcp\`);
+  \`tatara sync\` lists them in \`src/generated/mcpTools.ts\`. \`execute\` calls the module's service, never the
+  database. Give each a \`permission\` and an \`effect\` (read, write, destructive), and add the permission to
+  \`scopes\` in sign-in.ts: the app doesn't start without it.
+- An AI product may send the same write twice. Store \`repeatKey\` with a unique index where that matters.
+- Tools for an assistant inside the app: \`toAITools(toolRunner, principal, { confirm })\` from \`@tatara/mcp/ai\`.
+  Destructive tools are left out unless \`confirm\` asks the person.
+- The frontend needs the pages in \`MCP_SIGN_IN_URL\` and \`MCP_CONSENT_URL\`. The permission page posts its query
+  string to \`/api/connections/request\` to learn what to show, then to \`/api/auth/oauth2/consent\`.
+- \`mcp:tools\` lists every tool and the permission it needs.
+`;
+
+const MCP_ORGS_AGENTS = `- A connection is for one organization. People pick it on \`MCP_PICK_ORG_URL\`: set the active organization, then
+  post to \`/api/auth/oauth2/continue\`. The permission page sends that \`organizationId\` back with the answer.
+  For an address per organization (\`/c/<slug>/mcp\`) set \`orgs: { mode: "address" }\` in sign-in.ts.
+`;
+const MCP_NO_AUTHZ_AGENTS = `- Without the authz add-on only tools with \`permission: null\` run; fill in \`can\` in
+  \`src/modules/mcp/services/mcp.ts\` to use permissions.
+`;
+const MCP_NO_CACHE_AGENTS = `- Call limits are counted in each process. Add the cache add-on before running more than one.
+`;
+
+const MCP_SERVICE = "src/modules/mcp/services/mcp.ts";
+const MCP_SIGN_IN = "src/modules/mcp/services/sign-in.ts";
+const MCP_ROUTES = "src/modules/mcp/routes/connections.routes.ts";
+const page = (path: string) =>
+	({
+		schema: `localDefault(z.url(), "http://localhost:5173/${path}")`,
+		example: `http://localhost:5173/${path}`,
+	}) as const;
+
+export const mcp: Feature = {
+	id: "mcp",
+	kind: "addon",
+	label: "AI products (Claude, ChatGPT) connect to the app",
+	dependencies: [
+		"@tatara/mcp",
+		"@tatara/auth",
+		"@better-auth/cimd",
+		"@better-auth/mcp",
+		"@better-auth/oauth-provider",
+		"@modelcontextprotocol/server",
+	],
+	devDependencies: ["@modelcontextprotocol/client"],
+	registries: [
+		{ name: "mcpTools", glob: "src/modules/*/mcp-tools/*.ts", export: "tool", unique: "name" },
+	],
+	env: [
+		{ key: "MCP_SIGN_IN_URL", ...page("sign-in"), comment: "Frontend page where people sign in" },
+		{
+			key: "MCP_CONSENT_URL",
+			...page("connect"),
+			comment: "Frontend page that asks whether an AI product may connect",
+		},
+		{
+			key: "MCP_PICK_ORG_URL",
+			...page("connect/organization"),
+			comment: "Frontend page where people pick the organization (apps with organizations)",
+		},
+		{
+			key: "MCP_ALLOW_DYNAMIC_REGISTRATION",
+			schema: "z.stringbool().default(false)",
+			example: "false",
+			comment: "true lets any program register itself; Claude and ChatGPT don't need it",
+		},
+	],
+	slots: [
+		{
+			file: "src/modules/users/services/auth.ts",
+			slot: "imports",
+			content: 'import { mcpSignIn } from "#modules/mcp/services/sign-in";',
+		},
+		{
+			file: "src/modules/users/services/auth.ts",
+			slot: "options",
+			content: "disabledPaths: mcpSignIn.disabledPaths,",
+		},
+		{
+			file: "src/modules/users/services/auth.ts",
+			slot: "plugins",
+			order: 90,
+			content: "// AI products sign people in through these\n...mcpSignIn.plugins,",
+		},
+		{
+			file: "src/modules/users/services/adapter.ts",
+			slot: "imports",
+			when: ["drizzle"],
+			content: 'import * as mcpSchema from "#modules/mcp/db/mcp.schema";',
+		},
+		{
+			file: "src/modules/users/services/adapter.ts",
+			slot: "adapter-schema",
+			when: ["drizzle"],
+			content: [
+				"jwks: mcpSchema.jwks,",
+				"oauthClient: mcpSchema.oauthClients,",
+				"oauthResource: mcpSchema.oauthResources,",
+				"oauthClientResource: mcpSchema.oauthClientResources,",
+				"oauthRefreshToken: mcpSchema.oauthRefreshTokens,",
+				"oauthAccessToken: mcpSchema.oauthAccessTokens,",
+				"oauthConsent: mcpSchema.oauthConsents,",
+				"oauthClientAssertion: mcpSchema.oauthClientAssertions,",
+			].join("\n"),
+		},
+		{
+			file: "prisma/models/auth.prisma",
+			slot: "user-relations",
+			when: ["prisma"],
+			content: [
+				"oauthClients       OauthClient[]",
+				"oauthRefreshTokens OauthRefreshToken[]",
+				"oauthAccessTokens  OauthAccessToken[]",
+				"oauthConsents      OauthConsent[]",
+			].join("\n"),
+		},
+		{
+			file: "prisma/models/auth.prisma",
+			slot: "session-fields",
+			when: ["prisma"],
+			content: [
+				"oauthRefreshTokens OauthRefreshToken[]",
+				"oauthAccessTokens  OauthAccessToken[]",
+			].join("\n"),
+		},
+		{
+			file: "src/apps/http.ts",
+			slot: "imports",
+			content: 'import { mcp } from "#modules/mcp/services/mcp";',
+		},
+		{
+			// each tool has its own limit
+			file: "src/apps/http.ts",
+			slot: "timeout-paths",
+			content: '"/mcp": 10 * 60 * 1000,\n"/c/*": 10 * 60 * 1000,',
+		},
+		{
+			file: "src/apps/http.ts",
+			slot: "routes",
+			order: 2,
+			content: 'if (name === "api") mcp.mount(app);',
+		},
+		{
+			file: MCP_SIGN_IN,
+			slot: "options",
+			when: ["auth-orgs"],
+			content: 'orgs: { mode: "pick" },',
+		},
+		{
+			file: MCP_SIGN_IN,
+			slot: "options",
+			unless: ["auth-orgs"],
+			content: 'orgs: { mode: "none" },',
+		},
+		{
+			file: MCP_SERVICE,
+			slot: "imports",
+			when: ["authz"],
+			content:
+				'import { checkPermission } from "#modules/authz/services/authz";\nimport type { PermissionKey } from "#generated/permissions";',
+		},
+		{
+			file: MCP_SERVICE,
+			slot: "options",
+			when: ["authz"],
+			content:
+				"can: (principal, permission) => checkPermission(principal, permission as PermissionKey),",
+		},
+		{
+			file: MCP_SERVICE,
+			slot: "options",
+			unless: ["authz"],
+			content:
+				"// no permission system: only tools with permission: null run\ncan: async () => false,",
+		},
+		{
+			file: MCP_SERVICE,
+			slot: "imports",
+			when: ["entitlements"],
+			content: 'import { type FeatureKey, hasFeature } from "#core/entitlements/index";',
+		},
+		{
+			file: MCP_SERVICE,
+			slot: "options",
+			when: ["entitlements"],
+			content: "hasFeature: (orgId, feature) => hasFeature(orgId, feature as FeatureKey),",
+		},
+		{
+			file: MCP_SERVICE,
+			slot: "imports",
+			when: ["cache"],
+			content: 'import { cache } from "#core/cache/index";',
+		},
+		{
+			file: MCP_SERVICE,
+			slot: "options",
+			when: ["cache"],
+			content: "// one count for every process\ncounter: cache,",
+		},
+		{
+			file: MCP_SERVICE,
+			slot: "imports",
+			when: ["audit"],
+			content: 'import { audit } from "#core/audit/index";',
+		},
+		{
+			file: MCP_SERVICE,
+			slot: "options",
+			when: ["audit"],
+			content: [
+				"onWrite: async ({ principal, tool, ...call }) => {",
+				"\tawait audit({",
+				'\t\torgId: principal.orgId ?? "default",',
+				"\t\tactor: principal,",
+				'\t\taction: "mcp.tool_called",',
+				'\t\ttarget: { kind: "mcp_tool", id: tool },',
+				"\t\tmeta: call,",
+				"\t});",
+				"},",
+			].join("\n"),
+		},
+		{
+			file: MCP_ROUTES,
+			slot: "imports",
+			when: ["auth-orgs"],
+			content: 'import { requireOrg } from "#modules/users/services/auth";',
+		},
+		{ file: MCP_ROUTES, slot: "route-options", when: ["auth-orgs"], content: "org: requireOrg()," },
+		{
+			file: MCP_ROUTES,
+			slot: "imports",
+			when: ["auth-orgs", "authz"],
+			content: 'import { requirePermission } from "#modules/authz/services/authz";',
+		},
+		{
+			file: MCP_ROUTES,
+			slot: "route-options",
+			when: ["auth-orgs", "authz"],
+			content: 'manage: requirePermission("mcp_connection:manage"),',
+		},
+		{
+			file: MCP_ROUTES,
+			slot: "imports",
+			when: ["audit"],
+			content: 'import { audit } from "#core/audit/index";',
+		},
+		{
+			file: MCP_ROUTES,
+			slot: "route-options",
+			when: ["audit"],
+			content: [
+				"onDisconnect: async ({ id, clientId, userId }, by) => {",
+				"\tawait audit({",
+				'\t\torgId: by.orgId ?? "default",',
+				"\t\tactor: by,",
+				'\t\taction: "mcp.disconnected",',
+				'\t\ttarget: { kind: "mcp_connection", id },',
+				"\t\tmeta: { clientId, userId },",
+				"\t});",
+				"},",
+			].join("\n"),
+		},
+		{ file: "AGENTS.md", slot: "sections", content: MCP_AGENTS },
+		{ file: "AGENTS.md", slot: "sections", when: ["auth-orgs"], content: MCP_ORGS_AGENTS },
+		{ file: "AGENTS.md", slot: "sections", unless: ["authz"], content: MCP_NO_AUTHZ_AGENTS },
+		{ file: "AGENTS.md", slot: "sections", unless: ["cache"], content: MCP_NO_CACHE_AGENTS },
+	],
 };

@@ -1,9 +1,9 @@
 import type { Principal } from "@tatara/auth";
 import { expect, it } from "vitest";
+import { notes } from "../test/app.ts";
 import { toAITools } from "./ai.ts";
 import { mcpCommands } from "./commands.ts";
 import { createToolRunner, type McpWrite } from "./index.ts";
-import { notes } from "./test-app.ts";
 
 const sara: Principal = { userId: "sara", orgId: "acme", roles: [], kind: "user", claims: {} };
 const viewer = { ...sara, userId: "viewer" };
