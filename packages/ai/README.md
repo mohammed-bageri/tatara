@@ -2,10 +2,10 @@
 
 Part of [tatara](https://github.com/mohammed-bageri/tatara). `tatara new --addons ai` wires it up.
 
-One AI client over Gemini and OpenAI: a default provider, a fallback when the default runs out,
+One AI client over Gemini, OpenAI and Claude: a default provider, a fallback when the default runs out,
 streaming, tool calling, structured output, native PDF/image input, embeddings and per-call cost
 estimates. The SDKs are optional
-peers: install `@google/genai` for Gemini and `openai` for OpenAI.
+peers: install `@google/genai` for Gemini, `openai` for OpenAI and `@anthropic-ai/sdk` for Claude.
 
 ## Use
 
@@ -15,7 +15,8 @@ import { createAI } from "@tatara/ai";
 export const ai = createAI({
 	providers: {
 		gemini: { apiKey: env.GEMINI_API_KEY }, // model, embeddingModel, embeddingDimensions, thinkingBudget, apiVersion, client
-		openai: { apiKey: env.OPENAI_API_KEY }, // + fileModel, baseURL
+		openai: { apiKey: env.OPENAI_API_KEY }, // + fileModel, baseURL, api, effort
+		claude: { apiKey: env.ANTHROPIC_API_KEY }, // + model, effort, baseURL
 	},
 	default: "gemini",
 	fallback: "openai", // optional
@@ -77,8 +78,18 @@ res.text; res.steps; res.messages; res.usage; res.costUsd;
 each with its `step`.
 
 `generateText(prompt, { tools })` only returns the model's `toolCalls`, for your own loop; pass
-the turns back in `messages` (with `providerData`, which carries Gemini's thought signatures).
-OpenAI takes no tools with a file.
+the turns back in `messages` (with `providerData`, the model's own record of its turn, which Gemini and Claude need back).
+OpenAI takes no tools with a file, unless `api` is `"responses"`.
+
+**Newer OpenAI models.** gpt-6 models take tools only on OpenAI's Responses API: set
+`openai: { apiKey, api: "responses", model: "gpt-6.2-sol", effort: "medium" }`. The default stays
+`"chat"`, which OpenAI-compatible servers also offer.
+
+**Claude.** The default is `claude-opus-5-6`, which needs 30-day data retention on the Anthropic
+account; for zero retention set `model: "claude-opus-5-5"`. `effort` (default `"medium"`) decides how
+hard it thinks; `temperature` and `thinkingBudget` are not sent, because current models refuse them.
+It can't be forced to call a tool (`toolChoice: "required"` throws) and has no embeddings. `costUsd`
+ignores cache discounts, so it is an upper limit.
 
 **Retries and deadlines.** `retry` (per call, or `retryDelaysMs` on the client) takes a profile
 from `RETRY_PROFILES`: `interactive` (one retry after 500 ms, for a user waiting), `batch` (1s, 2s,
@@ -136,7 +147,7 @@ who answered.
 
 Any name in `providers` can take an `AIProvider`: `{ configured, generate(request), stream?,
 embed?, embeddingModel?, embeddingDimensions?, classifyError?, label? }`. Without `stream`, a
-stream is one `generate` reply. `geminiProvider` and `openaiProvider` take a `client` to reuse or
+stream is one `generate` reply. `geminiProvider`, `openaiProvider` and `claudeProvider` take a `client` to reuse or
 fake the SDK.
 
 Also exported: `parseAiJson`, `cosineSimilarity`, `toJsonSchema`, `estimateCostUsd`,
@@ -167,5 +178,5 @@ const { ai, provider } = createFakeAI({
 
 ## Tests
 
-Unit tests use the fake provider and fake SDK clients. `TATARA_TEST_GEMINI_API_KEY` /
-`TATARA_TEST_OPENAI_API_KEY` turn on `src/live.test.ts`, which calls the real APIs.
+Unit tests use the fake provider and fake SDK clients. `TATARA_TEST_GEMINI_API_KEY`,
+`TATARA_TEST_OPENAI_API_KEY` and `TATARA_TEST_CLAUDE_API_KEY` turn on `src/live.test.ts`, which calls the real APIs.

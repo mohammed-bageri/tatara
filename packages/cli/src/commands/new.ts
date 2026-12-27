@@ -190,7 +190,7 @@ async function prompt(name: string, flags: NewFlags): Promise<AppOptions> {
 		storage: "File storage",
 		email: "Email",
 		i18n: "i18n",
-		ai: "AI (Gemini / OpenAI)",
+		ai: "AI (Gemini / OpenAI / Claude)",
 	};
 	const addons: Addon[] =
 		flags.addons !== undefined

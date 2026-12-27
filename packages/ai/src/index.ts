@@ -1,4 +1,11 @@
-/** @tatara/ai: one AI client over Gemini and OpenAI with fallback, streaming, tools, JSON and embeddings. */
+/** @tatara/ai: one AI client over Gemini, OpenAI and Claude with fallback, streaming, tools, JSON and embeddings. */
+export {
+	type ClaudeClient,
+	type ClaudeEffort,
+	type ClaudeOptions,
+	classifyClaudeError,
+	claudeProvider,
+} from "./claude.ts";
 export {
 	type AI,
 	type AIConfig,

@@ -1290,13 +1290,13 @@ export const i18n: Feature = {
 	],
 };
 
-const AI_PROVIDER = 'z.enum(["gemini", "openai"])';
+const AI_PROVIDER = 'z.enum(["gemini", "openai", "claude"])';
 
 export const ai: Feature = {
 	id: "ai",
 	kind: "addon",
-	label: "AI (Gemini / OpenAI)",
-	dependencies: ["@tatara/ai", "@google/genai", "openai"],
+	label: "AI (Gemini / OpenAI / Claude)",
+	dependencies: ["@tatara/ai", "@google/genai", "openai", "@anthropic-ai/sdk"],
 	// its preinstall script only echoes; pnpm refuses an unlisted one
 	allowBuilds: ["@google/genai"],
 	env: [
@@ -1320,6 +1320,7 @@ export const ai: Feature = {
 		},
 		{ key: "GEMINI_API_KEY", schema: "z.string().optional()", example: "" },
 		{ key: "OPENAI_API_KEY", schema: "z.string().optional()", example: "" },
+		{ key: "ANTHROPIC_API_KEY", schema: "z.string().optional()", example: "" },
 	],
 	slots: [
 		{
@@ -1333,7 +1334,7 @@ export const ai: Feature = {
 - PDFs and images: pass the raw bytes as \`file: { data, mimeType }\`. The model reads them natively, which is
   the only approach that handles Arabic/RTL and scans; don't extract text first.
 - \`AI_DEFAULT_PROVIDER\` answers; on quota, billing or model-unavailable errors \`AI_FALLBACK_PROVIDER\` takes
-  over. Store \`provider\` and \`model\` from the response, not the default.
+  over. Claude (\`claude\`) has no embeddings. Store \`provider\` and \`model\` from the response, not the default.
 - Failures throw \`AIError\` (\`code\`, \`kind\`: exhaustion | safety | auth | other). It is not an \`AppError\`:
   catch it in the service and throw the error the route should answer with.
 - Tests never call a provider: build \`createAI\` with a fake \`AIProvider\`, or mock \`#core/ai/index\`.

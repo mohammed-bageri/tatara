@@ -83,7 +83,7 @@ Add-ons, chosen when you create the app or later with `tatara add <add-on>`:
 | `storage` | File storage on local disk, S3 or Google Cloud Storage |
 | `email` | SMTP, with Mailpit locally |
 | `i18n` | Dictionaries, plurals and localized validation messages |
-| `ai` | Gemini and OpenAI behind one client, with fallback |
+| `ai` | Gemini, OpenAI and Claude behind one client, with fallback |
 
 Non-interactive:
 

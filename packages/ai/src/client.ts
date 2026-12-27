@@ -1,4 +1,5 @@
 import { retry } from "@tatara/core";
+import { type ClaudeOptions, claudeProvider } from "./claude.ts";
 import {
 	AIError,
 	AITimeoutError,
@@ -40,11 +41,14 @@ export interface AILogger {
 	warn(obj: object, msg: string): void;
 }
 
+type ProviderOptions = GeminiOptions | OpenAIOptions | ClaudeOptions;
+
 /** Built-in providers take their options; any name can take a ready `AIProvider`. */
 export interface AIProviders {
 	gemini?: GeminiOptions | AIProvider;
 	openai?: OpenAIOptions | AIProvider;
-	[name: string]: GeminiOptions | OpenAIOptions | AIProvider | undefined;
+	claude?: ClaudeOptions | AIProvider;
+	[name: string]: ProviderOptions | AIProvider | undefined;
 }
 
 /**
@@ -192,12 +196,13 @@ function isProvider(value: unknown): value is AIProvider {
 	return typeof (value as AIProvider | undefined)?.generate === "function";
 }
 
-function build(name: string, value: GeminiOptions | OpenAIOptions | AIProvider): AIProvider {
+function build(name: string, value: ProviderOptions | AIProvider): AIProvider {
 	if (isProvider(value)) return value;
 	if (name === "gemini") return geminiProvider(value as GeminiOptions);
 	if (name === "openai") return openaiProvider(value as OpenAIOptions);
+	if (name === "claude") return claudeProvider(value as ClaudeOptions);
 	throw new Error(
-		`@tatara/ai: provider "${name}" must be an AIProvider (only gemini and openai take options)`,
+		`@tatara/ai: provider "${name}" must be an AIProvider (only gemini, openai and claude take options)`,
 	);
 }
 
