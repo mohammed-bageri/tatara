@@ -6,6 +6,7 @@ import {
 	definePermissions,
 	mergeCatalogs,
 	type PermissionKeysOf,
+	type Scope,
 } from "./index.ts";
 import { memoryAuthzStore } from "./testing.ts";
 
@@ -30,7 +31,7 @@ beforeEach(async () => {
 
 const grant = (entry: string) => {
 	const [resource = "", action = "", scope] = entry.split(":");
-	return { resource, action, scope: scope ?? null };
+	return { resource, action, scope: (scope as Scope | undefined) ?? null };
 };
 
 let seq = 0;

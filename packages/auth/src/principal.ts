@@ -76,11 +76,15 @@ export function requireAuth(): MiddlewareHandler<Env> {
 	});
 }
 
-/** 401 without a principal, 403 unless it has at least one of the roles. */
+/**
+ * 401 without a principal, 403 unless it has at least one of the roles. A credential with a `limit`
+ * never passes: its limit names permissions, so nothing says it may use the whole role.
+ */
 export function requireRole(...roles: string[]): MiddlewareHandler<Env> {
 	return guard((principal) => {
 		if (!principal) throw new UnauthorizedError();
-		if (!principal.roles.some((role) => roles.includes(role))) throw new ForbiddenError();
+		if (principal.limit || !principal.roles.some((role) => roles.includes(role)))
+			throw new ForbiddenError();
 	});
 }
 
