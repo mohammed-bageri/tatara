@@ -95,6 +95,10 @@ export function mcpAuth(options: McpAuthOptions): {
 					matcher: (ctx) =>
 						["/oauth2/authorize", "/oauth2/continue", "/oauth2/consent"].includes(ctx.path ?? ""),
 					handler: createAuthMiddleware(async (ctx) => {
+						// the bearer plugin swaps the session after these checks have read the cookie's
+						if (ctx.headers?.get("authorization")) {
+							throw refuse("invalid_request", "Connect the app in a browser, without a token.");
+						}
 						const session = await getSessionFromCtx(ctx);
 						if ((session?.session as { impersonatedBy?: string } | undefined)?.impersonatedBy) {
 							throw refuse(

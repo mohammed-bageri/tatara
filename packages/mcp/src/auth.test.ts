@@ -100,6 +100,16 @@ describe("one address per company", () => {
 		expect(await tools(c)).toEqual(["list_notes"]);
 	});
 
+	it("stays connected after the person signs out of the app", async () => {
+		await app.addPerson("lea");
+		app.addMember("lea", "acme");
+		const c = await app.connect("acme", { as: "lea" });
+		expect((await app.post("/api/auth/sign-out", {}, "lea")).status).toBe(200);
+		expect(app.db.session?.filter((s) => s.userId === app.users.lea)).toEqual([]);
+		expect(await status("acme", c.token)).toBe(200);
+		expect((await app.refresh(c)).status).toBe(200);
+	});
+
 	it("lets nobody connect an AI product as someone they impersonate", async () => {
 		await app.addPerson("imp");
 		app.addMember("imp", "acme");
@@ -111,6 +121,23 @@ describe("one address per company", () => {
 		await expect(app.connect("acme", { as: "imp", clientId: c.clientId })).rejects.toThrow(
 			/impersonat/,
 		);
+	});
+
+	it("takes the browser's session only, so a bearer token can't slip past that check", async () => {
+		const token = String(app.db.session?.find((s) => s.userId === app.users.sara)?.token);
+		for (const path of ["authorize?client_id=x", "consent", "continue"]) {
+			const r = await fetch(`${app.url}/api/auth/oauth2/${path}`, {
+				method: path.startsWith("auth") ? "GET" : "POST",
+				headers: { authorization: `Bearer ${token}`, "content-type": "application/json" },
+				...(path.startsWith("auth") ? {} : { body: JSON.stringify({ accept: true }) }),
+				redirect: "manual",
+			});
+			expect([path, r.status, await r.text()]).toEqual([
+				path,
+				400,
+				expect.stringContaining("browser"),
+			]);
+		}
 	});
 
 	it("refuses a sign-in link that names two companies", async () => {
