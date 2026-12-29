@@ -1,5 +1,16 @@
 # create-tatara
 
+## 0.27.0
+
+### Patch Changes
+
+- Updated dependencies [14581b9]
+- Updated dependencies [14581b9]
+- Updated dependencies [14581b9]
+- Updated dependencies [14581b9]
+- Updated dependencies [14581b9]
+  - @tatara/cli@0.27.0
+
 ## 0.26.3
 
 ### Patch Changes

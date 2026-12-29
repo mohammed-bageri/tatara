@@ -1,5 +1,18 @@
 # @tatara/cli
 
+## 0.27.0
+
+### Minor Changes
+
+- 14581b9: Claude as a third AI provider (`claude`, `ANTHROPIC_API_KEY`), and `api: "responses"` for OpenAI, which gpt-6 models need for tools.
+- 14581b9: `@tatara/mcp` and the `mcp` add-on: people connect Claude, ChatGPT and other AI products to the app and use it with their own permissions. Tools are files in a module, checked for permission, plan and limits on every call. Sign-in runs on Better Auth, for one organization at a time, and a disconnect ends access at once. `toAITools` gives the same tools to an assistant built into the app.
+
+### Patch Changes
+
+- 14581b9: `tatara new` with the `ai` add-on and pnpm no longer stops at `ERR_PNPM_IGNORED_BUILDS` for protobufjs.
+- 14581b9: New apps with the `authz` and `cache` add-ons share the permission cache, so a role taken away stops working in every process within a second instead of 30. In an existing app, add `sharedCache: cache` to `createAuthz`.
+- 14581b9: Apps get better-auth 1.7.32.
+
 ## 0.26.3
 
 ### Patch Changes

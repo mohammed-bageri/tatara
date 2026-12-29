@@ -1,5 +1,13 @@
 # @tatara/entitlements
 
+## 0.2.1
+
+### Patch Changes
+
+- Updated dependencies [14581b9]
+- Updated dependencies [14581b9]
+  - @tatara/auth@0.10.0
+
 ## 0.2.0
 
 ### Minor Changes

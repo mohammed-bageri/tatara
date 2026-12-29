@@ -1,5 +1,13 @@
 # @tatara/notifications
 
+## 0.6.1
+
+### Patch Changes
+
+- Updated dependencies [14581b9]
+- Updated dependencies [14581b9]
+  - @tatara/auth@0.10.0
+
 ## 0.6.0
 
 ### Minor Changes

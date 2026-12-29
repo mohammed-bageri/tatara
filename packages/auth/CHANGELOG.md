@@ -1,5 +1,12 @@
 # @tatara/auth
 
+## 0.10.0
+
+### Minor Changes
+
+- 14581b9: `userPrincipal(auth, user, orgId, claims)`: a user as a principal acting in one organisation, for credentials that aren't a session.
+- 14581b9: `Principal.limit`: permissions a credential may use at most. Access is what the caller's roles allow and the limit allows, so a connected app never gets more than its person has. `scopes` (API keys) work as before. `requireRole` refuses a limited credential, because its limit names permissions and not roles.
+
 ## 0.9.0
 
 ### Minor Changes
