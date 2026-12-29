@@ -29,10 +29,14 @@
 	},
 	"peerDependencies": {
 		"@tatara/core": "^0.3.0",
+		"@anthropic-ai/sdk": "^1.25.0",
 		"@google/genai": "^3.10.0",
 		"openai": "^7.76.0"
 	},
 	"peerDependenciesMeta": {
+		"@anthropic-ai/sdk": {
+			"optional": true
+		},
 		"@google/genai": {
 			"optional": true
 		},
@@ -42,6 +46,7 @@
 	},
 	"devDependencies": {
 		"@tatara/core": "workspace:^",
+		"@anthropic-ai/sdk": "^1.25.0",
 		"@google/genai": "^3.10.0",
 		"openai": "^7.76.0",
 		"zod": "^4.6.7",

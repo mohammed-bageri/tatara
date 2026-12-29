@@ -17,6 +17,11 @@ export interface Principal {
 	 */
 	scopes?: string[];
 	/**
+	 * The most this credential may use, as `resource:action[:scope]` (an AI product acting for a
+	 * person). Authz allows what the caller's permissions and this list both allow.
+	 */
+	limit?: string[];
+	/**
 	 * The identity's attributes. For session principals: user fields (email, name, app-specific fields)
 	 * plus `session: { id, impersonatedBy, expiresAt }` for binding realtime resources and detecting
 	 * staff impersonation. For token principals: the token's claims.
@@ -71,11 +76,15 @@ export function requireAuth(): MiddlewareHandler<Env> {
 	});
 }
 
-/** 401 without a principal, 403 unless it has at least one of the roles. */
+/**
+ * 401 without a principal, 403 unless it has at least one of the roles. A credential with a `limit`
+ * never passes: its limit names permissions, so nothing says it may use the whole role.
+ */
 export function requireRole(...roles: string[]): MiddlewareHandler<Env> {
 	return guard((principal) => {
 		if (!principal) throw new UnauthorizedError();
-		if (!principal.roles.some((role) => roles.includes(role))) throw new ForbiddenError();
+		if (principal.limit || !principal.roles.some((role) => roles.includes(role)))
+			throw new ForbiddenError();
 	});
 }
 

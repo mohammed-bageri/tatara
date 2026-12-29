@@ -399,3 +399,36 @@ describe("generated env.ts loads .env for tools run without --env-file", () => {
 		expect(probe({})).toBe("null");
 	});
 });
+
+it("lets every install script of the ai add-on run, or pnpm refuses the install", async () => {
+	const files = await renderApp({
+		name: "app",
+		orm: "none",
+		database: "none",
+		auth: "none",
+		authMethods: [],
+		addons: ["ai"],
+		packageManager: "pnpm",
+	});
+	expect(files.get("pnpm-workspace.yaml")).toMatch(/"?protobufjs"?: true/);
+});
+
+it.each([["orgs"], []] as AuthMethod[][])(
+	"checks permissions and plans the same way in every process (%s)",
+	async (...methods) => {
+		const files = await renderApp(
+			validateOptions({
+				name: "app",
+				orm: "drizzle",
+				database: "postgres",
+				auth: "better-auth",
+				authMethods: ["password", ...methods],
+				addons: ["authz", "cache", "entitlements", "mcp"],
+				packageManager: "pnpm",
+			}),
+		);
+		expect(files.get("src/modules/authz/services/authz.ts")).toContain("sharedCache: cache,");
+		const service = files.get("src/modules/mcp/services/mcp.ts") ?? "";
+		expect(service.includes('orgId ?? "default"')).toBe(methods.length === 0);
+	},
+);

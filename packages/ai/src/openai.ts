@@ -1,5 +1,17 @@
 import type OpenAI from "openai";
 import { AIError, checkedVectors, classifyByStatus } from "./errors.ts";
+import {
+	FILTERED,
+	filePart,
+	type OpenAIResponse,
+	parseArguments,
+	type ResponseParams,
+	type ResponseStreamParams,
+	responseParams,
+	responseResult,
+	responseUsage,
+	TRUNCATED,
+} from "./openai-responses.ts";
 import type {
 	AIProvider,
 	AIProviderResult,
@@ -12,7 +24,6 @@ import type {
 type ChatParams = OpenAI.Chat.ChatCompletionCreateParamsNonStreaming;
 type ChatStreamParams = OpenAI.Chat.ChatCompletionCreateParamsStreaming;
 type ChatMessage = OpenAI.Chat.ChatCompletionMessageParam;
-type ResponseParams = OpenAI.Responses.ResponseCreateParamsNonStreaming;
 type EmbeddingParams = OpenAI.Embeddings.EmbeddingCreateParams;
 interface RequestOptions {
 	signal?: AbortSignal;
@@ -32,10 +43,6 @@ function requestOptions(r: {
 		},
 	];
 }
-
-const TRUNCATED =
-	"AI generation was truncated at the token limit. Increase maxTokens or shorten the prompt.";
-const FILTERED = "AI generation was blocked by content filters. Please revise your input.";
 
 interface ChatUsage {
 	prompt_tokens: number;
@@ -79,15 +86,11 @@ export interface OpenAIClient {
 		};
 	};
 	responses: {
+		/** Streams (an async iterable of events) when `params.stream` is true */
 		create(
-			params: ResponseParams,
+			params: ResponseParams | ResponseStreamParams,
 			options?: RequestOptions,
-		): Promise<{
-			output_text?: string;
-			status?: string | undefined;
-			incomplete_details?: { reason?: string | undefined } | null | undefined;
-			usage?: { input_tokens: number; output_tokens: number; total_tokens: number } | undefined;
-		}>;
+		): Promise<OpenAIResponse | AsyncIterable<unknown>>;
 	};
 	embeddings: {
 		create(
@@ -104,9 +107,16 @@ export interface OpenAIOptions {
 	/** Unset or empty: the provider counts as not configured */
 	apiKey?: string | undefined;
 	baseURL?: string;
+	/**
+	 * Default "chat" (Chat Completions, which compatible servers offer too). "responses" is OpenAI's
+	 * own API: gpt-6 models take tools only there. Files always go through it.
+	 */
+	api?: "chat" | "responses";
+	/** How hard a reasoning model thinks, with `api: "responses"`; the model's default when unset */
+	effort?: Exclude<OpenAI.ReasoningEffort, null>;
 	/** Default "gpt-4o-mini", for text prompts */
 	model?: string;
-	/** Default "gpt-4o", for prompts with a file (Responses API) */
+	/** Default "gpt-4o", for prompts with a file; with `api: "responses"`, `model` */
 	fileModel?: string;
 	/** Default "text-embedding-3-small". Changing it invalidates every stored vector. */
 	embeddingModel?: string;
@@ -119,15 +129,6 @@ export function classifyOpenAIError(error: unknown): AIError {
 	return classifyByStatus(error, "OpenAI");
 }
 
-function filePart(file: NonNullable<AIRequest["file"]>) {
-	const dataUrl = `data:${file.mimeType};base64,${Buffer.from(file.data).toString("base64")}`;
-	if (file.mimeType.startsWith("image/")) {
-		return { type: "input_image" as const, image_url: dataUrl, detail: "auto" as const };
-	}
-	const ext = file.mimeType.split("/")[1] ?? "pdf";
-	return { type: "input_file" as const, filename: `document.${ext}`, file_data: dataUrl };
-}
-
 function chatUsage(u: ChatUsage | null | undefined): AIUsage | undefined {
 	return u
 		? {
@@ -136,15 +137,6 @@ function chatUsage(u: ChatUsage | null | undefined): AIUsage | undefined {
 				totalTokens: u.total_tokens,
 			}
 		: undefined;
-}
-
-/** The model's arguments as JSON; the raw string when it sent invalid JSON (validation rejects it). */
-function parseArguments(text: string): unknown {
-	try {
-		return JSON.parse(text || "{}");
-	} catch {
-		return text;
-	}
 }
 
 function chatMessages(request: AIRequest): ChatMessage[] {
@@ -271,15 +263,10 @@ export function openaiProvider(options: OpenAIOptions): AIProvider {
 			const { name, schema, strict } = request.responseFormat;
 			params.text = { format: { type: "json_schema", name, schema, strict } };
 		} else if (request.jsonMode) params.text = { format: { type: "json_object" } };
-		const response = await (await getClient()).responses.create(params, ...requestOptions(request));
-		const u = response.usage;
-		const usage = u
-			? {
-					promptTokens: u.input_tokens,
-					completionTokens: u.output_tokens,
-					totalTokens: u.total_tokens,
-				}
-			: undefined;
+		const response = (await (
+			await getClient()
+		).responses.create(params, ...requestOptions(request))) as OpenAIResponse;
+		const usage = responseUsage(response.usage);
 		const incomplete = response.incomplete_details?.reason;
 		if (incomplete === "max_output_tokens") throw new AIError(TRUNCATED, "MAX_TOKENS", { usage });
 		return {
@@ -291,7 +278,43 @@ export function openaiProvider(options: OpenAIOptions): AIProvider {
 		};
 	}
 
+	const responsesModel = (request: AIRequest) =>
+		request.model ?? (request.file ? options.fileModel : undefined) ?? model;
+
+	async function generateWithResponses(request: AIRequest): Promise<AIProviderResult> {
+		const used = responsesModel(request);
+		const response = await (await getClient()).responses.create(
+			responseParams(request, used, options.effort),
+			...requestOptions(request),
+		);
+		return responseResult(response as OpenAIResponse, used);
+	}
+
+	async function* streamWithResponses(request: AIRequest): AsyncIterable<AIStreamChunk> {
+		const used = responsesModel(request);
+		const events = await (await getClient()).responses.create(
+			{ ...responseParams(request, used, options.effort), stream: true },
+			...requestOptions(request),
+		);
+		for await (const event of events as AsyncIterable<OpenAI.Responses.ResponseStreamEvent>) {
+			if (event.type === "response.output_text.delta") yield { type: "text", text: event.delta };
+			else if (
+				event.type === "response.completed" ||
+				event.type === "response.incomplete" ||
+				event.type === "response.failed"
+			) {
+				const { text: _, ...rest } = responseResult(event.response as OpenAIResponse, used);
+				yield { type: "finish", ...rest };
+				return;
+			} else if (event.type === "error") {
+				throw new AIError(`AI generation failed: ${event.message}`, "AI_ERROR");
+			}
+		}
+		throw new AIError("OpenAI's reply ended before it was complete", "INVALID_RESPONSE");
+	}
+
 	async function generate(request: AIRequest): Promise<AIProviderResult> {
+		if (options.api === "responses") return generateWithResponses(request);
 		if (request.file) return generateWithFile(request, request.file);
 		const used = request.model ?? model;
 		const completion = await (await getClient()).chat.completions.create(
@@ -302,6 +325,10 @@ export function openaiProvider(options: OpenAIOptions): AIProvider {
 	}
 
 	async function* stream(request: AIRequest): AsyncIterable<AIStreamChunk> {
+		if (options.api === "responses") {
+			yield* streamWithResponses(request);
+			return;
+		}
 		if (request.file) {
 			// the Responses API path does not stream: one chunk with the whole reply
 			const { text, ...rest } = await generate(request);

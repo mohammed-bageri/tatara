@@ -48,7 +48,15 @@ export interface RunToolsOptions<N extends string = string>
 	maxSteps?: number;
 	/** Per tool run, unless the tool sets `timeoutMs`. Default 30s. */
 	toolTimeoutMs?: number;
+	/** Called as things happen, to show progress. It can't stop the run: its errors are dropped. */
+	onEvent?(event: AIToolEvent): unknown;
 }
+
+export type AIToolEvent =
+	/** What the model said in this step, before its tool calls */
+	| { type: "text"; step: number; text: string }
+	| { type: "tool-start"; step: number; call: AIToolCall }
+	| { type: "tool-end"; step: number; result: AIToolResult };
 
 export interface AIToolResult {
 	call: AIToolCall;
@@ -74,7 +82,7 @@ export interface RunToolsResult<N extends string = string> extends AIResponse<N>
 	costUsd: number | null;
 }
 
-const RUN_KEYS = ["tools", "maxSteps", "toolTimeoutMs", "messages"] as const;
+const RUN_KEYS = ["tools", "maxSteps", "toolTimeoutMs", "messages", "onEvent"] as const;
 
 function addUsage(total: AIUsage | undefined, usage: AIUsage | undefined): AIUsage | undefined {
 	if (!usage) return total;
@@ -152,6 +160,13 @@ export async function runToolLoop<N extends string>(
 	const generate = (messages: AIMessage[], extra: { toolChoice?: AIToolChoice }) =>
 		generateWith(messages, { ...base, ...extra, tools: options.tools });
 
+	const emit = (event: AIToolEvent) => {
+		try {
+			const pending = options.onEvent?.(event);
+			if (pending instanceof Promise) pending.catch(() => {});
+		} catch {}
+	};
+
 	const messages: AIMessage[] = [...(options.messages ?? [])];
 	const steps: AIToolStep[] = [];
 	let usage: AIUsage | undefined;
@@ -161,6 +176,7 @@ export async function runToolLoop<N extends string>(
 		const reply = await generate([...messages], last ? { toolChoice: "none" } : {});
 		usage = addUsage(usage, reply.usage);
 		if (reply.costUsd !== null) costUsd = Math.round(((costUsd ?? 0) + reply.costUsd) * 1e6) / 1e6;
+		if (reply.text) emit({ type: "text", step, text: reply.text });
 		const calls = reply.toolCalls ?? [];
 		if (calls.length === 0 || last) {
 			if (reply.text) messages.push({ role: "assistant", content: reply.text });
@@ -173,9 +189,13 @@ export async function runToolLoop<N extends string>(
 			...(reply.providerData === undefined ? {} : { providerData: reply.providerData }),
 		});
 		const results = await Promise.all(
-			calls.map((call) => {
+			calls.map(async (call) => {
+				emit({ type: "tool-start", step, call });
 				const tool = byName.get(call.name);
-				return execute(tool, call, tool?.timeoutMs ?? toolTimeoutMs, options.signal);
+				const timeoutMs = tool?.timeoutMs ?? toolTimeoutMs;
+				const result = await execute(tool, call, timeoutMs, options.signal);
+				emit({ type: "tool-end", step, result });
+				return result;
 			}),
 		);
 		if (options.signal?.aborted) throw options.signal.reason;

@@ -162,6 +162,18 @@ describe("guards", () => {
 		expect(res.status).toBe(403);
 	});
 
+	it("requireRole refuses a limited credential: its limit names permissions, never roles", async () => {
+		const limited = createApp<Env>({
+			logger,
+			cors: { origins: [] },
+			bodyLimitBytes: 1024,
+			defaults: { principal: { ...service, roles: ["admin"], limit: ["doc:read"] } },
+		});
+		limited.get("/admin", requireRole("admin"), (c) => c.json({ ok: true }));
+		handleErrors(limited);
+		expect((await limited.request("/admin")).status).toBe(403);
+	});
+
 	it("requireRole lets any of the roles through", async () => {
 		const userId = await createTestUser(auth, { fields: { role: "admin" } });
 		const res = await app().request("/admin", { headers: await sessionHeaders(auth, userId) });

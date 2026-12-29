@@ -21,7 +21,8 @@ export type Addon =
 	| "storage"
 	| "email"
 	| "i18n"
-	| "ai";
+	| "ai"
+	| "mcp";
 export type PackageManager = "pnpm" | "npm" | "bun";
 
 export interface AppOptions {

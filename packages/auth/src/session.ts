@@ -33,6 +33,31 @@ async function activeMembership(auth: SessionAuth, userId: string, orgId: unknow
 }
 
 /**
+ * A user as a principal, acting in `orgId` when they are a member of it: what a session gives, for
+ * credentials that name a user another way. `user` is as better-auth returns it. Doesn't check bans.
+ */
+export async function userPrincipal(
+	auth: SessionAuth,
+	user: { id: string },
+	orgId: unknown,
+	claims: Record<string, unknown> = {},
+): Promise<Principal> {
+	const membership = await activeMembership(auth, user.id, orgId);
+	return {
+		userId: user.id,
+		orgId: membership?.orgId ?? null,
+		orgRole: membership?.role ?? null,
+		roles: ((user as { role?: string | null }).role ?? "user")
+			.split(",")
+			.map((role) => role.trim())
+			.filter(Boolean),
+		kind: "user",
+		// the identity's attributes (email, name, the app's own user fields), as a token carries claims
+		claims: { ...(user as Record<string, unknown>), ...claims },
+	};
+}
+
+/**
  * The better-auth session (cookie or bearer token) as a principal; none while the admin plugin's ban
  * is in force (better-auth keeps a banned user's live sessions). Roles come from the plugin's `role`;
  * `claims` holds the session user (email, name, the app's additional fields) and the session identity
@@ -44,33 +69,15 @@ export async function sessionPrincipal(
 ): Promise<Principal | null> {
 	const session = await auth.api.getSession({ headers });
 	if (!session || isBannedNow(session.user)) return null;
-	const user = session.user as { id: string; role?: string | null };
-	const sessionObj = session.session as {
+	const { id, impersonatedBy, expiresAt, activeOrganizationId } = session.session as {
 		id: string;
 		expiresAt: Date;
 		impersonatedBy?: string;
 		activeOrganizationId?: string | null;
 	};
-	const membership = await activeMembership(auth, user.id, sessionObj.activeOrganizationId);
-	return {
-		userId: user.id,
-		orgId: membership?.orgId ?? null,
-		orgRole: membership?.role ?? null,
-		roles: (user.role ?? "user")
-			.split(",")
-			.map((role) => role.trim())
-			.filter(Boolean),
-		kind: "user",
-		// the identity's attributes (email, name, the app's own user fields), as a token carries claims
-		claims: {
-			...(session.user as Record<string, unknown>),
-			session: {
-				id: sessionObj.id,
-				impersonatedBy: sessionObj.impersonatedBy ?? null,
-				expiresAt: sessionObj.expiresAt,
-			},
-		},
-	};
+	return userPrincipal(auth, session.user, activeOrganizationId, {
+		session: { id, impersonatedBy: impersonatedBy ?? null, expiresAt },
+	});
 }
 
 /**

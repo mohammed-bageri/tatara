@@ -9,6 +9,7 @@ export const ai = createAI({
 	providers: {
 		gemini: { apiKey: env.GEMINI_API_KEY },
 		openai: { apiKey: env.OPENAI_API_KEY },
+		claude: { apiKey: env.ANTHROPIC_API_KEY },
 	},
 	default: env.AI_DEFAULT_PROVIDER,
 	fallback: env.AI_FALLBACK_PROVIDER,

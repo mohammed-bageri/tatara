@@ -37,4 +37,4 @@ export {
 	requireAuth,
 	requireRole,
 } from "./principal.ts";
-export { isBannedNow, type SessionAuth, sessionPrincipal } from "./session.ts";
+export { isBannedNow, type SessionAuth, sessionPrincipal, userPrincipal } from "./session.ts";

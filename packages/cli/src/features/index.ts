@@ -11,6 +11,7 @@ import {
 	events,
 	i18n,
 	jobs,
+	mcp,
 	notifications,
 	observability,
 	realtime,
@@ -64,6 +65,7 @@ export const FEATURES: Record<string, Feature> = Object.fromEntries(
 		apiKeys,
 		audit,
 		deleteGuards,
+		mcp,
 		// last: its start scripts replace the others'
 		observability,
 	].map((f) => [f.id, f]),

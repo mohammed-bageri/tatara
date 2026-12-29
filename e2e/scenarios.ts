@@ -22,6 +22,7 @@ export interface Scenario {
 		| "email"
 		| "i18n"
 		| "ai"
+		| "mcp"
 	)[];
 	pm: "pnpm" | "npm" | "bun";
 	/** after the other steps: `tatara eject <eject> --with-dependents`, then install and verify */
@@ -242,6 +243,33 @@ export const SCENARIOS: Scenario[] = [
 		addons: ["authz", "admin"],
 		pm: "pnpm",
 	}),
+	// AI products connect: every database and ORM, with and without organizations
+	scenario("dz-pg-mcp", {
+		orm: "drizzle",
+		database: "postgres",
+		auth: "better-auth",
+		authMethods: ["password", "orgs"],
+		addons: ["authz", "audit", "cache", "entitlements", "ai", "mcp"],
+		pm: "pnpm",
+	}),
+	scenario("pr-pg-mcp", {
+		orm: "prisma",
+		database: "postgres",
+		auth: "better-auth",
+		authMethods: ["password", "orgs"],
+		addons: ["authz", "mcp"],
+		pm: "pnpm",
+	}),
+	...(["drizzle", "prisma"] as const).map((orm) =>
+		scenario(`${orm === "drizzle" ? "dz" : "pr"}-my-mcp`, {
+			orm,
+			database: "mysql",
+			auth: "better-auth",
+			authMethods: ["email-otp"],
+			addons: orm === "drizzle" ? ["authz", "cache", "entitlements", "mcp"] : ["mcp"],
+			pm: "pnpm",
+		}),
+	),
 	// apps made by released CLIs, upgraded to this one
 	// 0.15.2 adds admin, storage and i18n: files later codemods move or rewrite (as in real apps)
 	...(

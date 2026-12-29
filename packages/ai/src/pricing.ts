@@ -7,7 +7,7 @@ export interface ModelPrice {
 export type PricingTable = Record<string, ModelPrice>;
 
 /**
- * List prices for the providers' default models. An estimate for monitoring spend, not a
+ * List prices for the providers' default models and Claude's other current ones, without cache discounts. An estimate for monitoring spend, not a
  * billing source of truth; pass `pricing` to `createAI` to add or override rows.
  */
 export const DEFAULT_PRICING: Readonly<PricingTable> = Object.freeze({
@@ -17,6 +17,10 @@ export const DEFAULT_PRICING: Readonly<PricingTable> = Object.freeze({
 	"text-embedding-3-large": { inputPerMillion: 0.13, outputPerMillion: 0 },
 	"gemini-2.5-flash": { inputPerMillion: 0.3, outputPerMillion: 2.5 },
 	"gemini-2.5-flash-lite": { inputPerMillion: 0.1, outputPerMillion: 0.4 },
+	"claude-opus-5-6": { inputPerMillion: 4, outputPerMillion: 20 },
+	"claude-sonnet-5-6": { inputPerMillion: 2, outputPerMillion: 10 },
+	// prompts up to 100K tokens; five times that beyond
+	"claude-haiku-5-5": { inputPerMillion: 0.1, outputPerMillion: 0.5 },
 	"gemini-embedding-001": { inputPerMillion: 0.025, outputPerMillion: 0 },
 });
 

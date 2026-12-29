@@ -1,0 +1,181 @@
+// Better Auth's tables for the AI products people connect.
+
+model Jwks {
+  id String @id @db.VarChar(36)
+  publicKey String @map("public_key") @db.Text
+  privateKey String @map("private_key") @db.Text
+  createdAt DateTime @map("created_at")
+  expiresAt DateTime? @map("expires_at")
+  alg String? @db.VarChar(32)
+  crv String? @db.VarChar(32)
+
+  @@map("jwks")
+}
+
+model OauthClient {
+  id String @id @db.VarChar(36)
+  clientId String @unique @map("client_id") @db.VarChar(512)
+  clientSecret String? @map("client_secret") @db.Text
+  clientDiscoveryId String? @map("client_discovery_id") @db.VarChar(255)
+  disabled Boolean?
+  skipConsent Boolean? @map("skip_consent")
+  enableEndSession Boolean? @map("enable_end_session")
+  subjectType String? @map("subject_type") @db.VarChar(32)
+  scopes String? @db.Text
+  clientCredentialsScopes String? @map("client_credentials_scopes") @db.Text
+  userId String? @map("user_id") @db.VarChar(36)
+  user User? @relation(fields: [userId], references: [id], onDelete: Cascade)
+  createdAt DateTime? @map("created_at")
+  updatedAt DateTime? @map("updated_at")
+  name String? @db.VarChar(255)
+  uri String? @db.Text
+  icon String? @db.Text
+  contacts String? @db.Text
+  tos String? @db.Text
+  policy String? @db.Text
+  softwareId String? @map("software_id") @db.VarChar(255)
+  softwareVersion String? @map("software_version") @db.VarChar(255)
+  softwareStatement String? @map("software_statement") @db.Text
+  redirectUris String @map("redirect_uris") @db.Text
+  postLogoutRedirectUris String? @map("post_logout_redirect_uris") @db.Text
+  backchannelLogoutUri String? @map("backchannel_logout_uri") @db.Text
+  backchannelLogoutSessionRequired Boolean? @map("backchannel_logout_session_required")
+  tokenEndpointAuthMethod String? @map("token_endpoint_auth_method") @db.VarChar(64)
+  applicationType String? @map("application_type") @db.VarChar(32)
+  jwks String? @db.Text
+  jwksUri String? @map("jwks_uri") @db.Text
+  grantTypes String? @map("grant_types") @db.Text
+  responseTypes String? @map("response_types") @db.Text
+  requirePKCE Boolean? @map("require_pkce")
+  dpopBoundAccessTokens Boolean? @map("dpop_bound_access_tokens")
+  referenceId String? @map("reference_id") @db.VarChar(36)
+  metadata String? @db.Text
+  oauthClientResources OauthClientResource[]
+  oauthRefreshTokens OauthRefreshToken[]
+  oauthAccessTokens OauthAccessToken[]
+  oauthConsents OauthConsent[]
+
+  @@index([userId])
+  @@map("oauth_clients")
+}
+
+model OauthResource {
+  id String @id @db.VarChar(36)
+  identifier String @unique @db.VarChar(512)
+  name String @db.VarChar(255)
+  accessTokenTtl Int? @map("access_token_ttl")
+  refreshTokenTtl Int? @map("refresh_token_ttl")
+  signingAlgorithm String? @map("signing_algorithm") @db.VarChar(32)
+  signingKeyId String? @map("signing_key_id") @db.VarChar(255)
+  allowedScopes String? @map("allowed_scopes") @db.Text
+  customClaims String? @map("custom_claims") @db.Text
+  dpopBoundAccessTokensRequired Boolean? @map("dpop_bound_access_tokens_required")
+  disabled Boolean?
+  createdAt DateTime? @map("created_at")
+  updatedAt DateTime? @map("updated_at")
+  policyVersion Int? @map("policy_version")
+  metadata String? @db.Text
+  oauthClientResources OauthClientResource[]
+
+  @@map("oauth_resources")
+}
+
+model OauthClientResource {
+  id String @id @db.VarChar(36)
+  clientId String @map("client_id") @db.VarChar(512)
+  client OauthClient @relation(fields: [clientId], references: [clientId], onDelete: Cascade)
+  resourceId String @map("resource_id") @db.VarChar(512)
+  resource OauthResource @relation(fields: [resourceId], references: [identifier], onDelete: Cascade)
+  metadata String? @db.Text
+  createdAt DateTime? @map("created_at")
+
+  @@index([clientId])
+  @@index([resourceId])
+  @@map("oauth_client_resources")
+}
+
+model OauthRefreshToken {
+  id String @id @db.VarChar(36)
+  token String @unique @db.VarChar(255)
+  clientId String @map("client_id") @db.VarChar(512)
+  client OauthClient @relation(fields: [clientId], references: [clientId], onDelete: Cascade)
+  sessionId String? @map("session_id") @db.VarChar(36)
+  session Session? @relation(fields: [sessionId], references: [id], onDelete: SetNull)
+  userId String @map("user_id") @db.VarChar(36)
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+  referenceId String? @map("reference_id") @db.VarChar(36)
+  authorizationCodeId String? @map("authorization_code_id") @db.VarChar(255)
+  resources String? @db.Text
+  requestedUserInfoClaims String? @map("requested_user_info_claims") @db.Text
+  expiresAt DateTime? @map("expires_at")
+  createdAt DateTime? @map("created_at")
+  revoked DateTime?
+  rotatedAt DateTime? @map("rotated_at")
+  rotationReplayResponse String? @map("rotation_replay_response") @db.Text
+  rotationReplayExpiresAt DateTime? @map("rotation_replay_expires_at")
+  authTime DateTime? @map("auth_time")
+  confirmation String? @db.Text
+  scopes String @db.Text
+  oauthAccessTokens OauthAccessToken[]
+
+  @@index([clientId])
+  @@index([sessionId])
+  @@index([userId])
+  @@index([authorizationCodeId])
+  @@map("oauth_refresh_tokens")
+}
+
+model OauthAccessToken {
+  id String @id @db.VarChar(36)
+  token String? @unique @db.VarChar(255)
+  clientId String @map("client_id") @db.VarChar(512)
+  client OauthClient @relation(fields: [clientId], references: [clientId], onDelete: Cascade)
+  sessionId String? @map("session_id") @db.VarChar(36)
+  session Session? @relation(fields: [sessionId], references: [id], onDelete: SetNull)
+  userId String? @map("user_id") @db.VarChar(36)
+  user User? @relation(fields: [userId], references: [id], onDelete: Cascade)
+  referenceId String? @map("reference_id") @db.VarChar(36)
+  authorizationCodeId String? @map("authorization_code_id") @db.VarChar(255)
+  resources String? @db.Text
+  requestedUserInfoClaims String? @map("requested_user_info_claims") @db.Text
+  refreshId String? @map("refresh_id") @db.VarChar(36)
+  refresh OauthRefreshToken? @relation(fields: [refreshId], references: [id], onDelete: Cascade)
+  expiresAt DateTime? @map("expires_at")
+  createdAt DateTime? @map("created_at")
+  revoked DateTime?
+  confirmation String? @db.Text
+  scopes String @db.Text
+
+  @@index([clientId])
+  @@index([sessionId])
+  @@index([userId])
+  @@index([authorizationCodeId])
+  @@index([refreshId])
+  @@map("oauth_access_tokens")
+}
+
+model OauthConsent {
+  id String @id @db.VarChar(36)
+  clientId String @map("client_id") @db.VarChar(512)
+  client OauthClient @relation(fields: [clientId], references: [clientId], onDelete: Cascade)
+  userId String? @map("user_id") @db.VarChar(36)
+  user User? @relation(fields: [userId], references: [id], onDelete: Cascade)
+  referenceId String? @map("reference_id") @db.VarChar(36)
+  resources String? @db.Text
+  requestedUserInfoClaims String? @map("requested_user_info_claims") @db.Text
+  scopes String @db.Text
+  createdAt DateTime? @map("created_at")
+  updatedAt DateTime? @map("updated_at")
+
+  @@index([clientId])
+  @@index([userId])
+  @@index([referenceId])
+  @@map("oauth_consents")
+}
+
+model OauthClientAssertion {
+  id String @id @db.VarChar(255)
+  expiresAt DateTime @map("expires_at")
+
+  @@map("oauth_client_assertions")
+}

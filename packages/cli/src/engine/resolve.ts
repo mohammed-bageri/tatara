@@ -55,7 +55,8 @@ export function validateOptions(input: AppOptions): AppOptions {
 				addon === "audit" ||
 				addon === "admin" ||
 				addon === "notifications" ||
-				addon === "realtime") &&
+				addon === "realtime" ||
+				addon === "mcp") &&
 			options.auth === "none"
 		) {
 			throw new OptionsError(`The ${addon} add-on needs an auth provider.`);
@@ -74,6 +75,9 @@ export function validateOptions(input: AppOptions): AppOptions {
 			throw new OptionsError(
 				"The api-keys add-on needs the authz add-on (its scopes are permissions).",
 			);
+		}
+		if (addon === "mcp" && options.authMethods.includes("keycloak")) {
+			throw new OptionsError("The mcp add-on does not support Keycloak sign-in yet.");
 		}
 		if (addon === "events" && (options.database !== "postgres" || options.orm !== "drizzle")) {
 			throw new OptionsError("The events add-on needs Postgres with Drizzle.");
