@@ -1,5 +1,12 @@
 # @tatara/ai
 
+## 0.6.0
+
+### Minor Changes
+
+- 14581b9: Claude as a third AI provider (`claude`, `ANTHROPIC_API_KEY`), and `api: "responses"` for OpenAI, which gpt-6 models need for tools.
+- 14581b9: `runTools` takes `onEvent`, called with the model's text and each tool's start and end as they happen.
+
 ## 0.5.0
 
 ### Minor Changes

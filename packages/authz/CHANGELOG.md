@@ -1,5 +1,17 @@
 # @tatara/authz
 
+## 0.14.0
+
+### Minor Changes
+
+- 14581b9: `Principal.limit`: permissions a credential may use at most. Access is what the caller's roles allow and the limit allows, so a connected app never gets more than its person has. `scopes` (API keys) work as before. `requireRole` refuses a limited credential, because its limit names permissions and not roles.
+
+### Patch Changes
+
+- Updated dependencies [14581b9]
+- Updated dependencies [14581b9]
+  - @tatara/auth@0.10.0
+
 ## 0.13.0
 
 ### Minor Changes
